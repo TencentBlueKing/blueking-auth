@@ -113,7 +113,6 @@
   "活跃令牌数量已达上限。": "The active token limit has been reached.",
   "续期成功，5 分钟内生效": "Renewed successfully. Changes will take effect within 5 minutes.",
   "撤销成功，5 分钟内失效": "Revoked successfully. The token will be invalidated within 5 minutes.",
-  "查看": "View",
   "编辑": "Edit",
   "续期": "Renew",
   "撤销": "Revoke",
