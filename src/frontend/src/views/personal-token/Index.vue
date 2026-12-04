@@ -520,19 +520,12 @@ const columns: any[] = [
   {
     title: '操作',
     colKey: 'operation',
-    width: 280,
+    width: 240,
     cell: (_h: any, { row }: { row: IPersonalTokenTableItem }) => {
-      // 已撤销：允许查看和删除
+      // 已撤销：仅允许删除
       if (row.revoked === true) {
         return (
           <div class="operation-cell">
-            <BkButton
-              theme="primary"
-              text
-              onClick={() => handleView(row)}
-            >
-              { t('查看') }
-            </BkButton>
             <BkButton
               theme="primary"
               text
@@ -545,13 +538,6 @@ const columns: any[] = [
       }
       return (
         <div class="operation-cell">
-          <BkButton
-            theme="primary"
-            text
-            onClick={() => handleView(row)}
-          >
-            { t('查看') }
-          </BkButton>
           <BkButton
             theme="primary"
             text
