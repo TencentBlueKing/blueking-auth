@@ -94,6 +94,8 @@ var _ = Describe("resolveAccessToken", func() {
 		Entry("third-party token with no adapter configured", &config.Config{}, "demo_pat_xxx"),
 		Entry("format the adapter is not configured for", withAdapter, "acme_pat_xxx"),
 		Entry("configured format over the length limit", withAdapter, "demo_pat_123456789"),
+		Entry("JWT with no issuer configured", withAdapter,
+			"eyJhbGciOiJSUzI1NiJ9.eyJpc3MiOiJodHRwczovL2lkcC5leGFtcGxlLmNvbSJ9.c2lnbmF0dXJl"),
 	)
 })
 

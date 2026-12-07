@@ -19,6 +19,7 @@
 package config
 
 import (
+	"encoding/base64"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,6 +29,15 @@ import (
 
 	"bkauth/pkg/oauth"
 )
+
+const jwtIssuer = "https://idp.example.com"
+
+// buildJWT assembles a JWT with a fixed signature segment; the format check
+// never verifies it.
+func buildJWT(header, payload string) string {
+	enc := base64.RawURLEncoding
+	return enc.EncodeToString([]byte(header)) + "." + enc.EncodeToString([]byte(payload)) + ".c2lnbmF0dXJl"
+}
 
 func validExternalTokenAdapter() ExternalTokenAdapter {
 	return ExternalTokenAdapter{
@@ -239,7 +249,8 @@ var _ = Describe("ExternalTokenAdapter", func() {
 			Entry("missing client secret", func(a *ExternalTokenAdapter) { a.ClientSecret = "" }, "clientSecret"),
 			Entry("client id with a colon", func(a *ExternalTokenAdapter) { a.ClientID = "bk:auth" }, "must not contain ':'"),
 			Entry("negative timeout", func(a *ExternalTokenAdapter) { a.Timeout = -1 }, "timeout"),
-			Entry("no prefixes", func(a *ExternalTokenAdapter) { a.TokenPrefixes = nil }, "tokenPrefixes is required"),
+			Entry("neither prefixes nor issuers",
+				func(a *ExternalTokenAdapter) { a.TokenPrefixes = nil }, "tokenPrefixes or jwtIssuers is required"),
 			Entry("empty prefix", func(a *ExternalTokenAdapter) { a.TokenPrefixes = []string{""} }, "must not be empty"),
 			Entry("native prefix", func(a *ExternalTokenAdapter) { a.TokenPrefixes = []string{"bkp_"} }, "overlaps"),
 			Entry("native prefix in upper case",
@@ -253,7 +264,27 @@ var _ = Describe("ExternalTokenAdapter", func() {
 			Entry("prefix too short", func(a *ExternalTokenAdapter) { a.TokenPrefixes = []string{"ab"} }, "at least 3"),
 			Entry("max length not above a prefix",
 				func(a *ExternalTokenAdapter) { a.MaxTokenLength = len("demo_pat_") }, "maxTokenLength"),
+			Entry("empty issuer", func(a *ExternalTokenAdapter) { a.JWTIssuers = []string{""} }, "must not be empty"),
+			Entry("issuer with surrounding whitespace",
+				func(a *ExternalTokenAdapter) { a.JWTIssuers = []string{" " + jwtIssuer} }, "whitespace"),
+			Entry("negative max JWT length", func(a *ExternalTokenAdapter) { a.MaxJWTLength = -1 }, "maxJWTLength"),
 		)
+
+		It("fills the JWT length default", func() {
+			a := validExternalTokenAdapter()
+			a.JWTIssuers = []string{jwtIssuer}
+
+			assert.NoError(GinkgoT(), a.load())
+			assert.Equal(GinkgoT(), 8192, a.MaxJWTLength)
+		})
+
+		It("accepts issuers without prefixes", func() {
+			a := validExternalTokenAdapter()
+			a.TokenPrefixes = nil
+			a.JWTIssuers = []string{jwtIssuer}
+
+			assert.NoError(GinkgoT(), a.load())
+		})
 	})
 
 	It("accepts a prefix of exactly the minimum length", func() {
@@ -293,11 +324,83 @@ var _ = Describe("ExternalTokenAdapter", func() {
 		Entry("unconfigured prefix", "other_abc", false),
 	)
 
-	It("accepts no format when disabled, even with prefixes configured", func() {
-		a := ExternalTokenAdapter{TokenPrefixes: []string{"demo_pat_"}, MaxTokenLength: 256}
+	Describe("IsAcceptedTokenFormat with JWT issuers", func() {
+		const header = `{"alg":"RS256","typ":"at+jwt"}`
+
+		newAdapter := func(prefixes ...string) ExternalTokenAdapter {
+			a := validExternalTokenAdapter()
+			a.TokenPrefixes = prefixes
+			a.JWTIssuers = []string{jwtIssuer, "https://other-idp.example.com"}
+			assert.NoError(GinkgoT(), a.load())
+			return a
+		}
+
+		DescribeTable("routes a JWT by its issuer",
+			func(raw string, want bool) {
+				a := newAdapter()
+				assert.Equal(GinkgoT(), want, a.IsAcceptedTokenFormat(raw))
+			},
+			Entry("first issuer", buildJWT(header, `{"iss":"`+jwtIssuer+`"}`), true),
+			Entry("second issuer", buildJWT(header, `{"iss":"https://other-idp.example.com"}`), true),
+			Entry("unconfigured issuer", buildJWT(header, `{"iss":"https://evil.example.com"}`), false),
+			// Exact match only: a prefix or suffix of a configured issuer is another issuer.
+			Entry("configured issuer as a prefix", buildJWT(header, `{"iss":"`+jwtIssuer+`.evil.com"}`), false),
+			Entry("configured issuer with a trailing slash", buildJWT(header, `{"iss":"`+jwtIssuer+`/"}`), false),
+			Entry("issuer in another case", buildJWT(header, `{"iss":"HTTPS://IDP.EXAMPLE.COM"}`), false),
+			Entry("alg none", buildJWT(`{"alg":"none"}`, `{"iss":"`+jwtIssuer+`"}`), false),
+			Entry("no issuer", buildJWT(header, `{"sub":"u1"}`), false),
+			Entry("opaque token", "demo_pat_abc", false),
+		)
+
+		It("bounds JWTs by maxJWTLength, not maxTokenLength", func() {
+			a := newAdapter()
+			raw := buildJWT(header, `{"iss":"`+jwtIssuer+`","sub":"`+strings.Repeat("u", 300)+`"}`)
+			assert.Greater(GinkgoT(), len(raw), a.MaxTokenLength)
+
+			a.MaxJWTLength = len(raw)
+			assert.True(GinkgoT(), a.IsAcceptedTokenFormat(raw))
+
+			a.MaxJWTLength = len(raw) - 1
+			assert.False(GinkgoT(), a.IsAcceptedTokenFormat(raw))
+		})
+
+		It("keeps prefixed tokens routed alongside JWTs", func() {
+			a := newAdapter("demo_pat_")
+
+			assert.True(GinkgoT(), a.IsAcceptedTokenFormat("demo_pat_abc"))
+			assert.True(GinkgoT(), a.IsAcceptedTokenFormat(buildJWT(header, `{"iss":"`+jwtIssuer+`"}`)))
+		})
+
+		It("routes no JWT when no issuer is configured", func() {
+			a := validExternalTokenAdapter()
+			assert.NoError(GinkgoT(), a.load())
+
+			assert.False(GinkgoT(), a.IsAcceptedTokenFormat(buildJWT(header, `{"iss":"`+jwtIssuer+`"}`)))
+		})
+
+		It("never routes a native token, whatever is configured", func() {
+			a := newAdapter("demo_pat_")
+			for _, generate := range []func() (string, error){
+				oauth.GenerateAccessToken, oauth.GenerateRefreshToken, oauth.GeneratePersonalToken,
+			} {
+				raw, err := generate()
+				assert.NoError(GinkgoT(), err)
+				assert.False(GinkgoT(), a.IsAcceptedTokenFormat(raw))
+			}
+		})
+	})
+
+	It("accepts no format when disabled, even with prefixes or issuers configured", func() {
+		a := ExternalTokenAdapter{
+			TokenPrefixes:  []string{"demo_pat_"},
+			MaxTokenLength: 256,
+			JWTIssuers:     []string{jwtIssuer},
+			MaxJWTLength:   8192,
+		}
 		assert.NoError(GinkgoT(), a.load())
 
 		assert.False(GinkgoT(), a.IsAcceptedTokenFormat("demo_pat_abc"))
+		assert.False(GinkgoT(), a.IsAcceptedTokenFormat(buildJWT(`{"alg":"RS256"}`, `{"iss":"`+jwtIssuer+`"}`)))
 	})
 
 	It("is loaded from the config file", func() {
@@ -312,13 +415,18 @@ oauth:
     clientID: "bkauth"
     clientSecret: "secret"
     tokenPrefixes: ["demo_pat_"]
+    jwtIssuers: ["https://idp.example.com"]
+    maxJWTLength: 4096
 `
 		assert.NoError(GinkgoT(), os.WriteFile(path, []byte(content), 0o600))
 
 		cfg, err := LoadFile(path)
 
 		assert.NoError(GinkgoT(), err)
-		assert.True(GinkgoT(), cfg.OAuth.ExternalTokenAdapter.IsAcceptedTokenFormat("demo_pat_abc"))
-		assert.Equal(GinkgoT(), 2, cfg.OAuth.ExternalTokenAdapter.Timeout)
+		adapter := cfg.OAuth.ExternalTokenAdapter
+		assert.True(GinkgoT(), adapter.IsAcceptedTokenFormat("demo_pat_abc"))
+		assert.True(GinkgoT(), adapter.IsAcceptedTokenFormat(buildJWT(`{"alg":"RS256"}`, `{"iss":"https://idp.example.com"}`)))
+		assert.Equal(GinkgoT(), 2, adapter.Timeout)
+		assert.Equal(GinkgoT(), 4096, adapter.MaxJWTLength)
 	})
 })
