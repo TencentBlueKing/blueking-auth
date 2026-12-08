@@ -268,6 +268,13 @@ var _ = Describe("ExternalTokenAdapter", func() {
 			Entry("issuer with surrounding whitespace",
 				func(a *ExternalTokenAdapter) { a.JWTIssuers = []string{" " + jwtIssuer} }, "whitespace"),
 			Entry("negative max JWT length", func(a *ExternalTokenAdapter) { a.MaxJWTLength = -1 }, "maxJWTLength"),
+			// With no prefix to compare it against, a negative length would
+			// otherwise slip through.
+			Entry("negative max token length without prefixes", func(a *ExternalTokenAdapter) {
+				a.TokenPrefixes = nil
+				a.JWTIssuers = []string{jwtIssuer}
+				a.MaxTokenLength = -1
+			}, "maxTokenLength -1 must not be negative"),
 		)
 
 		It("fills the JWT length default", func() {

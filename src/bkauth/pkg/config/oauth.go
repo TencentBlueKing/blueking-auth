@@ -319,6 +319,9 @@ func (a *ExternalTokenAdapter) validate() error {
 }
 
 func (a *ExternalTokenAdapter) validateTokenPrefixes() error {
+	if a.MaxTokenLength < 0 {
+		return fmt.Errorf("maxTokenLength %d must not be negative", a.MaxTokenLength)
+	}
 	for i, prefix := range a.TokenPrefixes {
 		if prefix == "" {
 			return fmt.Errorf("tokenPrefixes[%d] must not be empty", i)
