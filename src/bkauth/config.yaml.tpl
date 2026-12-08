@@ -85,6 +85,10 @@ oauth:
   #   timeout: 2
   #   tokenPrefixes: ["demo_pat_"]
   #   maxTokenLength: 256
+  #   # JWTs whose iss is one of these (exact match) are forwarded as well; the
+  #   # signature is verified by the adapter, not by bkauth.
+  #   jwtIssuers: ["https://idp.example.com"]
+  #   maxJWTLength: 8192
 
 apiAllowLists:
   - api: "manage_app"

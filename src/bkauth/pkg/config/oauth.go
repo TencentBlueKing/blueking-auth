@@ -23,6 +23,8 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+
+	"bkauth/pkg/util"
 )
 
 const (
@@ -30,6 +32,7 @@ const (
 	defaultRefreshTokenTTL int64 = 2592000 // 30 days
 
 	defaultExternalTokenMaxLength      = 256
+	defaultExternalJWTMaxLength        = 8192
 	defaultExternalTokenAdapterTimeout = 2 // seconds
 	// minExternalTokenPrefixLength keeps a prefix specific enough to name one
 	// vendor's format: a one-letter prefix would forward any garbage starting
@@ -86,8 +89,20 @@ type ExternalTokenAdapter struct {
 
 	// TokenPrefixes are the formats forwarded to the adapter.
 	TokenPrefixes []string
-	// MaxTokenLength bounds the tokens forwarded (default: 256).
+	// MaxTokenLength bounds the prefixed tokens forwarded (default: 256).
 	MaxTokenLength int
+
+	// JWTIssuers are the iss claims, matched exactly, of the JWTs forwarded to
+	// the adapter. The claim is read without verifying the signature; verifying
+	// it is the adapter's job.
+	JWTIssuers []string
+	// MaxJWTLength bounds the JWTs forwarded (default: 8192). It is separate from
+	// MaxTokenLength because a signed JWT is an order of magnitude longer than
+	// an opaque token.
+	MaxJWTLength int
+
+	// jwtIssuerSet is pre-computed in load() for O(1) lookups.
+	jwtIssuerSet map[string]struct{}
 }
 
 // OAuth holds OAuth 2.0 protocol-specific configuration.
@@ -207,8 +222,19 @@ func (o *OAuth) IsClientSecretExempt(realmName, clientID string) bool {
 // configured for. Only such tokens may leave bkauth; anything else is never
 // sent as a probe. Like oauth.IsAcceptedTokenFormat it is a pure string check:
 // a token that passes may still be unknown, expired or revoked.
+//
+// Two formats are recognized: a configured prefix, or a JWT whose unverified
+// iss is a configured issuer. Both lead to the same adapter, so a token
+// matching both is no ambiguity.
 func (a *ExternalTokenAdapter) IsAcceptedTokenFormat(raw string) bool {
-	if !a.Enabled || len(raw) > a.MaxTokenLength {
+	if !a.Enabled {
+		return false
+	}
+	return a.hasAcceptedPrefix(raw) || a.isAcceptedJWT(raw)
+}
+
+func (a *ExternalTokenAdapter) hasAcceptedPrefix(raw string) bool {
+	if len(raw) > a.MaxTokenLength {
 		return false
 	}
 	for _, prefix := range a.TokenPrefixes {
@@ -219,7 +245,23 @@ func (a *ExternalTokenAdapter) IsAcceptedTokenFormat(raw string) bool {
 	return false
 }
 
-// load fills the defaults and validates an enabled adapter.
+// isAcceptedJWT never accepts a native token: a native token is "bk", a type
+// code, '_' and base62 characters, so it has no '.', while a JWT always has two
+// (between its base64url segments).
+func (a *ExternalTokenAdapter) isAcceptedJWT(raw string) bool {
+	if len(a.jwtIssuerSet) == 0 || len(raw) > a.MaxJWTLength {
+		return false
+	}
+	iss, ok := util.PeekUnverifiedJWTIssuer(raw)
+	if !ok {
+		return false
+	}
+	_, ok = a.jwtIssuerSet[iss]
+	return ok
+}
+
+// load fills the defaults, pre-computes the issuer set and validates an
+// enabled adapter.
 func (a *ExternalTokenAdapter) load() error {
 	if !a.Enabled {
 		return nil
@@ -227,12 +269,20 @@ func (a *ExternalTokenAdapter) load() error {
 	if a.MaxTokenLength == 0 {
 		a.MaxTokenLength = defaultExternalTokenMaxLength
 	}
+	if a.MaxJWTLength == 0 {
+		a.MaxJWTLength = defaultExternalJWTMaxLength
+	}
 	if a.Timeout == 0 {
 		a.Timeout = defaultExternalTokenAdapterTimeout
 	}
 
 	if err := a.validate(); err != nil {
 		return fmt.Errorf("oauth.externalTokenAdapter: %w", err)
+	}
+
+	a.jwtIssuerSet = make(map[string]struct{}, len(a.JWTIssuers))
+	for _, iss := range a.JWTIssuers {
+		a.jwtIssuerSet[iss] = struct{}{}
 	}
 	return nil
 }
@@ -259,8 +309,18 @@ func (a *ExternalTokenAdapter) validate() error {
 		return fmt.Errorf("timeout %d must not be negative", a.Timeout)
 	}
 
-	if len(a.TokenPrefixes) == 0 {
-		return errors.New("tokenPrefixes is required")
+	if len(a.TokenPrefixes) == 0 && len(a.JWTIssuers) == 0 {
+		return errors.New("tokenPrefixes or jwtIssuers is required")
+	}
+	if err := a.validateTokenPrefixes(); err != nil {
+		return err
+	}
+	return a.validateJWTIssuers()
+}
+
+func (a *ExternalTokenAdapter) validateTokenPrefixes() error {
+	if a.MaxTokenLength < 0 {
+		return fmt.Errorf("maxTokenLength %d must not be negative", a.MaxTokenLength)
 	}
 	for i, prefix := range a.TokenPrefixes {
 		if prefix == "" {
@@ -281,6 +341,23 @@ func (a *ExternalTokenAdapter) validate() error {
 		}
 		if a.MaxTokenLength <= len(prefix) {
 			return fmt.Errorf("maxTokenLength %d must exceed the length of prefix %q", a.MaxTokenLength, prefix)
+		}
+	}
+	return nil
+}
+
+func (a *ExternalTokenAdapter) validateJWTIssuers() error {
+	if a.MaxJWTLength < 0 {
+		return fmt.Errorf("maxJWTLength %d must not be negative", a.MaxJWTLength)
+	}
+	for i, iss := range a.JWTIssuers {
+		if iss == "" {
+			return fmt.Errorf("jwtIssuers[%d] must not be empty", i)
+		}
+		// Issuers are matched exactly, so a stray space from the config file
+		// would silently match nothing.
+		if strings.TrimSpace(iss) != iss {
+			return fmt.Errorf("jwtIssuers[%d] %q must not have surrounding whitespace", i, iss)
 		}
 	}
 	return nil
