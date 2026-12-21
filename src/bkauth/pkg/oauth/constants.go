@@ -37,10 +37,3 @@ const (
 	TokenTypeAccessToken  = "access_token"
 	TokenTypeRefreshToken = "refresh_token"
 )
-
-// SupportedGrantTypes is the set of grant types this server supports.
-var SupportedGrantTypes = map[string]struct{}{
-	GrantTypeAuthorizationCode: {},
-	GrantTypeRefreshToken:      {},
-	GrantTypeDeviceCode:        {},
-}
