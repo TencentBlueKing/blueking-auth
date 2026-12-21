@@ -39,10 +39,10 @@ func resourceList(n int) []string {
 }
 
 var _ = Describe("Validate", func() {
-	Describe("ValidateGrantTypes", func() {
+	Describe("ValidateDCRGrantTypes", func() {
 		DescribeTable("cases",
 			func(grantTypes []string, wantOK bool) {
-				err := oauth.ValidateGrantTypes(grantTypes)
+				err := oauth.ValidateDCRGrantTypes(grantTypes)
 				if wantOK {
 					assert.NoError(GinkgoT(), err)
 				} else {
@@ -51,16 +51,20 @@ var _ = Describe("Validate", func() {
 			},
 			Entry("single authorization_code",
 				[]string{"authorization_code"}, true),
-			Entry("single refresh_token",
-				[]string{"refresh_token"}, true),
+			Entry("authorization_code and refresh_token",
+				[]string{"authorization_code", "refresh_token"}, true),
+			Entry("single refresh_token without authorization_code",
+				[]string{"refresh_token"}, false),
 			Entry("single device_code",
-				[]string{"urn:ietf:params:oauth:grant-type:device_code"}, true),
-			Entry("all supported",
-				[]string{"authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:device_code"}, true),
+				[]string{"urn:ietf:params:oauth:grant-type:device_code"}, false),
+			Entry("allowed grants mixed with device_code",
+				[]string{"authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:device_code"}, false),
 			Entry("unsupported grant type",
 				[]string{"client_credentials"}, false),
 			Entry("mix valid and invalid",
 				[]string{"authorization_code", "implicit"}, false),
+			Entry("empty slice",
+				[]string{}, false),
 			Entry("empty string element",
 				[]string{""}, false),
 		)

@@ -41,7 +41,7 @@ type AuthorizeRequest struct {
 	ResponseType        string `form:"response_type"`         // required ("code")
 	State               string `form:"state"`                 // optional for public clients (PKCE); required otherwise
 	CodeChallenge       string `form:"code_challenge"`        // required (RFC 7636)
-	CodeChallengeMethod string `form:"code_challenge_method"` // required ("S256" or "plain")
+	CodeChallengeMethod string `form:"code_challenge_method"` // required ("S256" only for public clients)
 
 	// Resources carries the resource indicators of RFC 8707 Section 2, which the
 	// client repeats once per indicator. At least one is required here, where the
@@ -98,7 +98,8 @@ func (r *AuthorizeRequest) Validate(
 		return true, oauth.NewUnsupportedResponseTypeError("Only 'code' response type is supported")
 	}
 
-	if r.State == "" && !oauth.IsPublicClient(r.ClientID) {
+	isPublic := oauth.IsPublicClient(flowSpec.ID)
+	if r.State == "" && !isPublic {
 		return true, oauth.NewInvalidRequestError("state is required")
 	}
 
@@ -108,6 +109,9 @@ func (r *AuthorizeRequest) Validate(
 
 	if r.CodeChallengeMethod == "" {
 		return true, oauth.NewInvalidRequestError("code_challenge_method is required")
+	}
+	if isPublic && r.CodeChallengeMethod != oauth.CodeChallengeMethodS256 {
+		return true, oauth.NewInvalidRequestError("code_challenge_method must be 'S256' for public clients")
 	}
 	if r.CodeChallengeMethod != oauth.CodeChallengeMethodS256 &&
 		r.CodeChallengeMethod != oauth.CodeChallengeMethodPlain {

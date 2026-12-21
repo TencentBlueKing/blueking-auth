@@ -59,6 +59,16 @@ var _ = Describe("ResolvedAccessToken", func() {
 
 var _ = Describe("OAuthClientFlowSpec", func() {
 	Describe("SupportsGrantType", func() {
+		It("should honor registered grants for legacy DCR clients", func() {
+			spec := OAuthClientFlowSpec{
+				ID:         "dcr_abc123",
+				GrantTypes: []string{oauth.GrantTypeAuthorizationCode, oauth.GrantTypeRefreshToken, oauth.GrantTypeDeviceCode},
+			}
+			assert.True(GinkgoT(), spec.SupportsGrantType(oauth.GrantTypeAuthorizationCode))
+			assert.True(GinkgoT(), spec.SupportsGrantType(oauth.GrantTypeRefreshToken))
+			assert.True(GinkgoT(), spec.SupportsGrantType(oauth.GrantTypeDeviceCode))
+		})
+
 		DescribeTable("cases",
 			func(grantTypes []string, query string, want bool) {
 				s := OAuthClientFlowSpec{GrantTypes: grantTypes}

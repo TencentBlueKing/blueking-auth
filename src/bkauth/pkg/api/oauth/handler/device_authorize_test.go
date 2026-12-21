@@ -106,6 +106,16 @@ var _ = Describe("DeviceAuthorizeRequest.Validate", func() {
 		Expect(oauthErr.Code).To(Equal(oauth.ErrorCodeUnauthorizedClient))
 	})
 
+	It("should allow a legacy DCR client when device_code is already registered", func() {
+		spec := validFlowSpec
+		spec.ID = "dcr_abc123"
+		util.SetClientID(c, spec.ID)
+		validReq.ClientID = spec.ID
+		clientSvc.EXPECT().GetFlowSpec(gomock.Any(), spec.ID).Return(spec, nil)
+
+		Expect(validReq.Validate(c, clientSvc)).To(Succeed())
+	})
+
 	It("should reject empty resource", func() {
 		clientSvc.EXPECT().GetFlowSpec(gomock.Any(), clientID).Return(validFlowSpec, nil)
 		validReq.Resources = nil

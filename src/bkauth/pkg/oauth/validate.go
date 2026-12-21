@@ -21,6 +21,7 @@ package oauth
 import (
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 )
 
@@ -34,12 +35,25 @@ const (
 	MaxResourceLength = 200
 )
 
-// ValidateGrantTypes checks that every element is a server-supported grant type.
-func ValidateGrantTypes(grantTypes []string) error {
+var (
+	// dcrAllowedGrantTypes restricts open dynamic registration independently of
+	// server-wide grants (e.g., device_code is reserved for pre-registered clients).
+	dcrAllowedGrantTypes = []string{
+		GrantTypeAuthorizationCode,
+		GrantTypeRefreshToken,
+	}
+)
+
+// ValidateDCRGrantTypes validates grant_types for Dynamic Client Registration (RFC 7591).
+// Only authorization_code (required) and refresh_token (optional) are permitted.
+func ValidateDCRGrantTypes(grantTypes []string) error {
 	for _, gt := range grantTypes {
-		if _, ok := SupportedGrantTypes[gt]; !ok {
-			return fmt.Errorf("unsupported grant_type: %s", gt)
+		if !slices.Contains(dcrAllowedGrantTypes, gt) {
+			return fmt.Errorf("unsupported grant_type for dynamic registration: %s", gt)
 		}
+	}
+	if !slices.Contains(grantTypes, GrantTypeAuthorizationCode) {
+		return fmt.Errorf("dynamic registration requires the authorization_code grant type")
 	}
 	return nil
 }

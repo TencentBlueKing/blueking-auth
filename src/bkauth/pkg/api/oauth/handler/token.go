@@ -82,7 +82,15 @@ func NewTokenHandler(cfg *config.Config) gin.HandlerFunc {
 
 		clientSvc := service.NewOAuthClientService()
 		flowSpec, err := clientSvc.GetFlowSpec(c.Request.Context(), clientID)
-		if err == nil && flowSpec.ID != "" && !flowSpec.SupportsGrantType(req.GrantType) {
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, oauth.NewServerError("Failed to load client grants"))
+			return
+		}
+		if flowSpec.ID == "" {
+			c.JSON(http.StatusBadRequest, oauth.NewInvalidClientError("Client not found"))
+			return
+		}
+		if !flowSpec.SupportsGrantType(req.GrantType) {
 			c.JSON(http.StatusBadRequest, oauth.NewUnauthorizedClientError(
 				"Client is not authorized to use this grant type",
 			))

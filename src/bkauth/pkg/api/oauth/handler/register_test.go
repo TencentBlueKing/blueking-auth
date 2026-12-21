@@ -55,32 +55,39 @@ var _ = Describe("ClientRegistrationRequest.Validate", func() {
 		}))
 	})
 
-	It("should reject unsupported grant_types", func() {
-		req := ClientRegistrationRequest{
-			ClientName:   "My App",
-			RedirectURIs: []string{"https://example.com/cb"},
-			GrantTypes:   []string{"implicit"},
-		}
+	DescribeTable("should reject invalid DCR grants",
+		func(grants []string) {
+			req := ClientRegistrationRequest{
+				ClientName:   "My App",
+				RedirectURIs: []string{"https://example.com/cb"},
+				GrantTypes:   grants,
+			}
 
-		err := req.Validate()
-
-		Expect(err).To(HaveOccurred())
-		oauthErr, ok := oauth.AsOAuthError(err)
-		Expect(ok).To(BeTrue())
-		Expect(oauthErr.Code).To(Equal(oauth.ErrorCodeInvalidClientMetadata))
-	})
+			oauthErr, ok := oauth.AsOAuthError(req.Validate())
+			Expect(ok).To(BeTrue())
+			Expect(oauthErr.Code).To(Equal(oauth.ErrorCodeInvalidClientMetadata))
+		},
+		Entry("unknown grant", []string{"implicit"}),
+		Entry("refresh without authorization code", []string{oauth.GrantTypeRefreshToken}),
+		Entry("device code alone", []string{oauth.GrantTypeDeviceCode}),
+		Entry("device code mixed with allowed grants", []string{
+			oauth.GrantTypeAuthorizationCode, oauth.GrantTypeRefreshToken, oauth.GrantTypeDeviceCode,
+		}),
+	)
 
 	It("should deduplicate grant_types", func() {
 		req := ClientRegistrationRequest{
 			ClientName:   "My App",
 			RedirectURIs: []string{"https://example.com/cb"},
-			GrantTypes:   []string{oauth.GrantTypeAuthorizationCode, oauth.GrantTypeAuthorizationCode},
+			GrantTypes: []string{
+				oauth.GrantTypeAuthorizationCode, oauth.GrantTypeRefreshToken, oauth.GrantTypeAuthorizationCode,
+			},
 		}
 
 		err := req.Validate()
 
 		Expect(err).NotTo(HaveOccurred())
-		Expect(req.GrantTypes).To(Equal([]string{oauth.GrantTypeAuthorizationCode}))
+		Expect(req.GrantTypes).To(Equal([]string{oauth.GrantTypeAuthorizationCode, oauth.GrantTypeRefreshToken}))
 	})
 
 	It("should reject invalid logo_uri", func() {

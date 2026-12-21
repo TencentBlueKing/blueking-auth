@@ -153,26 +153,50 @@ var _ = Describe("oauthAuthorizationCodeService", func() {
 			assert.ErrorIs(GinkgoT(), err, oauth.ErrInvalidCodeVerifier)
 		})
 
-		It("should accept valid PKCE (S256) and consume code", func() {
+		DescribeTable("should reject public client codes without explicit S256 before consumption",
+			func(challenge, method string) {
+				code := newValidAuthCode()
+				code.ClientID = "dcr_abc123"
+				code.CodeChallenge = challenge
+				code.CodeChallengeMethod = method
+				mockManager.EXPECT().Get(gomock.Any(), code.Code).Return(code, nil)
+
+				_, err := svc.ValidateAndConsume(
+					context.Background(), code.RealmName, code.Code, code.ClientID, code.RedirectURI,
+					"dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
+				)
+
+				assert.ErrorIs(GinkgoT(), err, oauth.ErrInvalidCodeVerifier)
+			},
+			Entry("missing challenge", "", oauth.CodeChallengeMethodS256),
+			Entry("plain", "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk", oauth.CodeChallengeMethodPlain),
+			Entry("missing method", "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM", ""),
+		)
+
+		DescribeTable("should accept valid PKCE (S256) and consume code", func(clientID string) {
 			verifier := "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
 			hash := sha256.Sum256([]byte(verifier))
 			challenge := base64.RawURLEncoding.EncodeToString(hash[:])
 
 			code := newValidAuthCode()
+			code.ClientID = clientID
 			code.CodeChallenge = challenge
 			code.CodeChallengeMethod = oauth.CodeChallengeMethodS256
 			mockManager.EXPECT().Get(gomock.Any(), "code-1").Return(code, nil)
 			mockManager.EXPECT().MarkAsUsed(gomock.Any(), "code-1").Return(int64(1), nil)
 
 			result, err := svc.ValidateAndConsume(
-				context.Background(), "blueking", "code-1", "client-1", "https://example.com/callback", verifier,
+				context.Background(), "blueking", "code-1", clientID, "https://example.com/callback", verifier,
 			)
 
 			assert.NoError(GinkgoT(), err)
 			assert.Equal(GinkgoT(), "user-sub-1", result.Sub)
 			assert.Equal(GinkgoT(), "admin", result.Username)
 			assert.Equal(GinkgoT(), []string{"aud-1"}, result.Audience)
-		})
+		},
+			Entry("confidential client", "client-1"),
+			Entry("public client", "dcr_abc123"),
+		)
 
 		It("should return authorization code used when atomic mark loses the race", func() {
 			mockManager.EXPECT().Get(gomock.Any(), "code-1").Return(newValidAuthCode(), nil)
