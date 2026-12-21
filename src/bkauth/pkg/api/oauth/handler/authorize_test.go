@@ -241,7 +241,28 @@ var _ = Describe("AuthorizeRequest.Validate", func() {
 		Expect(oauthErr.Description).To(ContainSubstring("code_challenge_method"))
 	})
 
-	It("should accept plain code_challenge_method", func() {
+	DescribeTable("should require explicit S256 for public clients",
+		func(method string) {
+			spec := validFlowSpec
+			spec.ID = "dcr_abc123"
+			clientSvc.EXPECT().GetFlowSpec(gomock.Any(), spec.ID).Return(spec, nil)
+			validReq.ClientID = spec.ID
+			validReq.CodeChallengeMethod = method
+
+			canRedirect, err := validReq.Validate(c, clientSvc)
+
+			Expect(canRedirect).To(BeTrue())
+			oauthErr, ok := oauth.AsOAuthError(err)
+			Expect(ok).To(BeTrue())
+			Expect(oauthErr.Code).To(Equal(oauth.ErrorCodeInvalidRequest))
+			Expect(oauthErr.Description).To(ContainSubstring("code_challenge_method"))
+		},
+		Entry("plain", oauth.CodeChallengeMethodPlain),
+		Entry("missing method", ""),
+		Entry("incorrect case", "s256"),
+	)
+
+	It("should accept plain code_challenge_method for a confidential client", func() {
 		clientSvc.EXPECT().GetFlowSpec(gomock.Any(), "test-client").Return(validFlowSpec, nil)
 		validReq.CodeChallengeMethod = oauth.CodeChallengeMethodPlain
 

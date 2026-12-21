@@ -121,6 +121,12 @@ func (s *oauthAuthorizationCodeService) ValidateAndConsume(
 		return types.ConsumedAuthorizationCode{}, oauth.ErrRedirectURIMismatch
 	}
 
+	// Public clients must always use PKCE with S256 (RFC 9700).
+	if oauth.IsPublicClient(clientID) && (authCode.CodeChallenge == "" ||
+		authCode.CodeChallengeMethod != oauth.CodeChallengeMethodS256 || codeVerifier == "") {
+		return types.ConsumedAuthorizationCode{}, oauth.ErrInvalidCodeVerifier
+	}
+
 	if authCode.CodeChallenge != "" {
 		method := oauth.CodeChallengeMethodS256
 		if authCode.CodeChallengeMethod != "" {

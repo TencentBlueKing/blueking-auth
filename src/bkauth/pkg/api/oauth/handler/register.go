@@ -54,7 +54,7 @@ func (r *ClientRegistrationRequest) Validate() error {
 	if len(r.GrantTypes) == 0 {
 		r.GrantTypes = []string{oauth.GrantTypeAuthorizationCode, oauth.GrantTypeRefreshToken}
 	}
-	if err := oauth.ValidateGrantTypes(r.GrantTypes); err != nil {
+	if err := oauth.ValidateDCRGrantTypes(r.GrantTypes); err != nil {
 		return oauth.NewInvalidClientMetadataError(err.Error())
 	}
 	r.GrantTypes = util.Deduplicate(r.GrantTypes)
