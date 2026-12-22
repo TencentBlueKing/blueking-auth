@@ -188,4 +188,33 @@ var _ = Describe("Validate", func() {
 			)
 		})
 	})
+
+	Describe("ValidateClientAudiences", func() {
+		isWildcard := func(aud string) bool {
+			return strings.Contains(aud, "*")
+		}
+
+		DescribeTable("cases",
+			func(clientID string, audiences []string, fn func(string) bool, wantOK bool) {
+				err := oauth.ValidateClientAudiences(clientID, audiences, fn)
+				if wantOK {
+					assert.NoError(GinkgoT(), err)
+				} else {
+					assert.Error(GinkgoT(), err)
+				}
+			},
+			Entry("public client with concrete audiences",
+				"dcr_abc123", []string{"mcp:s1", "gateway:gw/api:a1"}, isWildcard, true),
+			Entry("public client with wildcard audience",
+				"dcr_abc123", []string{"mcp:*"}, isWildcard, false),
+			Entry("public client with mixed concrete and wildcard audiences",
+				"dcr_abc123", []string{"mcp:s1", "gateway:gw/api:*"}, isWildcard, false),
+			Entry("confidential client with wildcard audiences",
+				"my-app", []string{"mcp:*", "gateway:*/api:*"}, isWildcard, true),
+			Entry("public client with nil wildcard predicate",
+				"dcr_abc123", []string{"mcp:*"}, nil, true),
+			Entry("public client with empty audiences",
+				"dcr_abc123", nil, isWildcard, true),
+		)
+	})
 })

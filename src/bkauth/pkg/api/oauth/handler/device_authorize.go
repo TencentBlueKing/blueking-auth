@@ -20,7 +20,6 @@ package handler
 
 import (
 	"net/http"
-	"slices"
 
 	"github.com/gin-gonic/gin"
 
@@ -88,12 +87,8 @@ func (r *DeviceAuthorizeRequest) Validate(
 	if err != nil {
 		return oauth.NewInvalidTargetError("Invalid resource parameter: " + err.Error())
 	}
-	if oauth.IsPublicClient(flowSpec.ID) {
-		if idx := slices.IndexFunc(audiences, realm.IsWildcardAudience); idx >= 0 {
-			return oauth.NewInvalidTargetError(
-				"Invalid resource parameter: wildcard resource " + audiences[idx] + " is not allowed for public clients",
-			)
-		}
+	if err := oauth.ValidateClientAudiences(flowSpec.ID, audiences, realm.IsWildcardAudience); err != nil {
+		return oauth.NewInvalidTargetError("Invalid resource parameter: " + err.Error())
 	}
 
 	return nil

@@ -20,7 +20,6 @@ package handler
 
 import (
 	"errors"
-	"slices"
 
 	"github.com/gin-gonic/gin"
 
@@ -156,19 +155,17 @@ func NewDeviceConfirmHandler(cfg *config.Config) gin.HandlerFunc {
 		var audience []string
 		if len(dc.Resources) > 0 && oauth.IsValidRealm(dc.RealmName) {
 			realm := oauth.GetRealm(dc.RealmName)
-			if aud, err := realm.ExtractAudiences(ctx, dc.Resources); err == nil {
-				// Guard in-flight device codes against current public-client policy.
-				if oauth.IsPublicClient(dc.ClientID) {
-					if idx := slices.IndexFunc(aud, realm.IsWildcardAudience); idx >= 0 {
-						util.WebInvalidArgumentError(
-							c,
-							"invalid resource parameter: wildcard resource "+aud[idx]+" is not allowed for public clients",
-						)
-						return
-					}
-				}
-				audience = aud
+			aud, err := realm.ExtractAudiences(ctx, dc.Resources)
+			if err != nil {
+				util.WebInternalError(c, "failed to process resource parameter")
+				return
 			}
+			// Guard in-flight device codes against current public-client policy.
+			if err := oauth.ValidateClientAudiences(dc.ClientID, aud, realm.IsWildcardAudience); err != nil {
+				util.WebInvalidArgumentError(c, "invalid resource parameter: "+err.Error())
+				return
+			}
+			audience = aud
 		}
 		if audience == nil {
 			audience = []string{}
