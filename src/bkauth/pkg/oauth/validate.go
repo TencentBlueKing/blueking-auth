@@ -80,7 +80,7 @@ func ValidateLogoURI(raw string) error {
 // NormalizeResources cleans up the resource indicators of one request, which
 // RFC 8707 Section 2 carries as a repeated resource parameter, and checks the
 // bounds that hold for every realm. What an indicator may say is the realm's
-// grammar, checked by Realm.ValidateResources.
+// grammar, checked by Realm.ExtractAudiences.
 //
 // Surrounding whitespace is stripped, an empty indicator is dropped, and an
 // indicator repeated byte for byte is kept once, in the position it first

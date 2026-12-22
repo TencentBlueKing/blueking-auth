@@ -20,6 +20,7 @@ package handler
 
 import (
 	"errors"
+	"slices"
 
 	"github.com/gin-gonic/gin"
 
@@ -149,6 +150,20 @@ func NewConsentConfirmHandler(cfg *config.Config) gin.HandlerFunc {
 
 		realm := oauth.GetRealm(consent.RealmName)
 		audience, err := realm.ExtractAudiences(ctx, consent.Resources)
+		if err != nil {
+			util.WebInternalError(c, "Failed to process resource parameter")
+			return
+		}
+		// Guard in-flight consent sessions against current public-client policy.
+		if oauth.IsPublicClient(consent.ClientID) {
+			if idx := slices.IndexFunc(audience, realm.IsWildcardAudience); idx >= 0 {
+				redirectURL := oauth.BuildErrorRedirectURL(consent.RedirectURI, consent.State,
+					oauth.ErrorCodeInvalidTarget,
+					"Invalid resource parameter: wildcard resource "+audience[idx]+" is not allowed for public clients")
+				util.WebSuccess(c, consentConfirmResponse{RedirectURL: redirectURL})
+				return
+			}
+		}
 		if err != nil {
 			util.WebInternalError(c, "Failed to process resource parameter")
 			return
