@@ -317,6 +317,39 @@ var _ = Describe("AuthorizeRequest.Validate", func() {
 		Expect(oauthErr.Description).To(ContainSubstring("resource"))
 	})
 
+	DescribeTable("should reject wildcard resources for public clients",
+		func(resources []string) {
+			spec := validFlowSpec
+			spec.ID = "dcr_abc123"
+			clientSvc.EXPECT().GetFlowSpec(gomock.Any(), spec.ID).Return(spec, nil)
+			validReq.ClientID = spec.ID
+			validReq.Resources = resources
+
+			canRedirect, err := validReq.Validate(c, clientSvc)
+
+			Expect(canRedirect).To(BeTrue())
+			oauthErr, ok := oauth.AsOAuthError(err)
+			Expect(ok).To(BeTrue())
+			Expect(oauthErr.Code).To(Equal(oauth.ErrorCodeInvalidTarget))
+			Expect(oauthErr.Description).To(ContainSubstring("wildcard"))
+		},
+		Entry("all MCP servers", []string{"mcp:*"}),
+		Entry("MCP wildcard URL", []string{"https://bk.example.com/mcp-servers/*/sse"}),
+		Entry("all APIs of one gateway", []string{"gateway:bk-paas/api:*"}),
+		Entry("all APIs of all gateways", []string{"gateway:*/api:*"}),
+		Entry("mixed concrete and wildcard", []string{"mcp:s1", "gateway:bk-paas/api:*"}),
+	)
+
+	It("should accept wildcard resources for confidential clients", func() {
+		clientSvc.EXPECT().GetFlowSpec(gomock.Any(), "test-client").Return(validFlowSpec, nil)
+		validReq.Resources = []string{"mcp:*", "gateway:bk-paas/api:*", "gateway:*/api:*"}
+
+		canRedirect, err := validReq.Validate(c, clientSvc)
+
+		Expect(canRedirect).To(BeTrue())
+		Expect(err).NotTo(HaveOccurred())
+	})
+
 	It("should pass with all valid parameters", func() {
 		clientSvc.EXPECT().GetFlowSpec(gomock.Any(), "test-client").Return(validFlowSpec, nil)
 

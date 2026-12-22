@@ -24,21 +24,10 @@ var _ = Describe("gpuRealm", func() {
 		})
 	})
 
-	Describe("ValidateResources", func() {
-		It("should accept resource:all", func() {
-			assert.NoError(GinkgoT(), r.ValidateResources(ctx, []string{"resource:all"}))
-		})
-
-		It("should reject other resources", func() {
-			assert.Error(GinkgoT(), r.ValidateResources(ctx, []string{"service:foo"}))
-		})
-
-		It("should reject empty input", func() {
-			assert.Error(GinkgoT(), r.ValidateResources(ctx, nil))
-		})
-
-		It("should reject the one token repeated", func() {
-			assert.Error(GinkgoT(), r.ValidateResources(ctx, []string{"resource:all", "resource:all"}))
+	Describe("IsWildcardAudience", func() {
+		It("should always return false", func() {
+			assert.False(GinkgoT(), r.IsWildcardAudience("resource:all"))
+			assert.False(GinkgoT(), r.IsWildcardAudience("resource:*"))
 		})
 	})
 
@@ -49,10 +38,15 @@ var _ = Describe("gpuRealm", func() {
 			assert.Equal(GinkgoT(), []string{"resource:all"}, aud)
 		})
 
-		It("should error on invalid resource", func() {
-			_, err := r.ExtractAudiences(ctx, []string{"invalid"})
-			assert.Error(GinkgoT(), err)
-		})
+		DescribeTable("should reject invalid resources",
+			func(resources []string) {
+				_, err := r.ExtractAudiences(ctx, resources)
+				assert.Error(GinkgoT(), err)
+			},
+			Entry("other resource", []string{"service:foo"}),
+			Entry("empty input", nil),
+			Entry("repeated token", []string{"resource:all", "resource:all"}),
+		)
 	})
 
 	Describe("ResolveResourceDisplay", func() {

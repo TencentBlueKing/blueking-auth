@@ -81,17 +81,16 @@ func isValidResources(resources []string) bool {
 	return len(resources) == 1 && resources[0] == validResource
 }
 
-// errInvalidResources spells the refusal of the three resource methods, which
+// errInvalidResources spells the refusal of the two resource methods, which
 // have the one thing to refuse and nothing to add to each other's wording.
 func errInvalidResources(resources []string) error {
 	return fmt.Errorf("invalid resource: must be exactly [%q], got %v", validResource, resources)
 }
 
-func (r *gpuRealm) ValidateResources(_ context.Context, resources []string) error {
-	if !isValidResources(resources) {
-		return errInvalidResources(resources)
-	}
-	return nil
+// IsWildcardAudience always returns false: resource:all is the realm's sole
+// fixed grant rather than a wildcard pattern.
+func (r *gpuRealm) IsWildcardAudience(_ string) bool {
+	return false
 }
 
 func (r *gpuRealm) ExtractAudiences(_ context.Context, resources []string) ([]string, error) {

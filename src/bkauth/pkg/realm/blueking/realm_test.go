@@ -26,41 +26,33 @@ var _ = Describe("bluekingRealm", func() {
 		})
 	})
 
-	Describe("ValidateResources", func() {
-		It("should accept valid MCP resource", func() {
-			assert.NoError(GinkgoT(), r.ValidateResources(ctx, []string{"mcp:s1"}))
-		})
-
-		It("should accept valid gateway resource", func() {
-			assert.NoError(GinkgoT(), r.ValidateResources(ctx, []string{"gateway:gw/api:get_host"}))
-		})
-
-		It("should accept URL format", func() {
-			assert.NoError(GinkgoT(), r.ValidateResources(ctx, []string{"https://bk.example.com/mcp-servers/s1/sse"}))
-		})
-
-		It("should accept mixed resources", func() {
-			assert.NoError(GinkgoT(), r.ValidateResources(ctx, []string{"mcp:s1", "gateway:gw/api:*"}))
-		})
-
-		It("should error on empty input", func() {
-			assert.Error(GinkgoT(), r.ValidateResources(ctx, nil))
-		})
-
-		It("should error on unknown prefix", func() {
-			assert.Error(GinkgoT(), r.ValidateResources(ctx, []string{"unknown:foo"}))
-		})
-
-		It("should error on gateway without API segment", func() {
-			assert.Error(GinkgoT(), r.ValidateResources(ctx, []string{"gateway:gw"}))
-		})
-
-		It("should error on legacy colon-separated API segment", func() {
-			assert.Error(GinkgoT(), r.ValidateResources(ctx, []string{"gateway:gw:api:get_host"}))
-		})
+	Describe("IsWildcardAudience", func() {
+		DescribeTable("cases",
+			func(aud string, want bool) {
+				assert.Equal(GinkgoT(), want, r.IsWildcardAudience(aud))
+			},
+			Entry("all MCP servers", "mcp:*", true),
+			Entry("all APIs of one gateway", "gateway:gw/api:*", true),
+			Entry("all APIs of all gateways", "gateway:*/api:*", true),
+			Entry("concrete MCP server", "mcp:s1", false),
+			Entry("concrete gateway API", "gateway:gw/api:get_host", false),
+			Entry("unrecognized audience", "unknown:foo", false),
+		)
 	})
 
 	Describe("ExtractAudiences", func() {
+		DescribeTable("should reject invalid resources",
+			func(resources []string) {
+				_, err := r.ExtractAudiences(ctx, resources)
+				assert.Error(GinkgoT(), err)
+			},
+			Entry("empty input", nil),
+			Entry("unknown prefix", []string{"unknown:foo"}),
+			Entry("gateway without API segment", []string{"gateway:gw"}),
+			Entry("legacy colon-separated API segment", []string{"gateway:gw:api:get_host"}),
+			Entry("wildcard gateway with concrete API", []string{"gateway:*/api:get_host"}),
+		)
+
 		It("should extract MCP audiences", func() {
 			aud, err := r.ExtractAudiences(ctx, []string{"mcp:s1", "mcp:s2"})
 			require.NoError(GinkgoT(), err)

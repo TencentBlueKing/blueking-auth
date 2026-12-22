@@ -83,7 +83,11 @@ func (r *DeviceAuthorizeRequest) Validate(
 
 	realmName := util.GetRealmName(c)
 	realm := oauth.GetRealm(realmName)
-	if err := realm.ValidateResources(c.Request.Context(), r.Resources); err != nil {
+	audiences, err := realm.ExtractAudiences(c.Request.Context(), r.Resources)
+	if err != nil {
+		return oauth.NewInvalidTargetError("Invalid resource parameter: " + err.Error())
+	}
+	if err := oauth.ValidateClientAudiences(flowSpec.ID, audiences, realm.IsWildcardAudience); err != nil {
 		return oauth.NewInvalidTargetError("Invalid resource parameter: " + err.Error())
 	}
 

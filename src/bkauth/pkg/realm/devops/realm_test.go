@@ -26,25 +26,11 @@ var _ = Describe("devopsRealm", func() {
 		})
 	})
 
-	Describe("ValidateResources", func() {
-		It("should accept valid service resource", func() {
-			assert.NoError(GinkgoT(), r.ValidateResources(ctx, []string{"service:codecc"}))
-		})
-
-		It("should accept multiple services", func() {
-			assert.NoError(GinkgoT(), r.ValidateResources(ctx, []string{"service:codecc", "service:pipeline"}))
-		})
-
-		It("should error on invalid prefix", func() {
-			assert.Error(GinkgoT(), r.ValidateResources(ctx, []string{"mcp:foo"}))
-		})
-
-		It("should error on empty name", func() {
-			assert.Error(GinkgoT(), r.ValidateResources(ctx, []string{"service:"}))
-		})
-
-		It("should error on empty input", func() {
-			assert.Error(GinkgoT(), r.ValidateResources(ctx, nil))
+	Describe("IsWildcardAudience", func() {
+		It("should always return false", func() {
+			assert.False(GinkgoT(), r.IsWildcardAudience("service:codecc"))
+			assert.False(GinkgoT(), r.IsWildcardAudience("service:*"))
+			assert.False(GinkgoT(), r.IsWildcardAudience("mcp:*"))
 		})
 	})
 
@@ -54,6 +40,16 @@ var _ = Describe("devopsRealm", func() {
 			require.NoError(GinkgoT(), err)
 			assert.Equal(GinkgoT(), []string{"service:codecc", "service:pipeline"}, aud)
 		})
+
+		DescribeTable("should reject invalid resources",
+			func(resources []string) {
+				_, err := r.ExtractAudiences(ctx, resources)
+				assert.Error(GinkgoT(), err)
+			},
+			Entry("invalid prefix", []string{"mcp:foo"}),
+			Entry("empty name", []string{"service:"}),
+			Entry("empty input", nil),
+		)
 	})
 
 	Describe("ResolveResourceDisplay", func() {

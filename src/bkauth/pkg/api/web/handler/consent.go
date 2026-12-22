@@ -153,6 +153,13 @@ func NewConsentConfirmHandler(cfg *config.Config) gin.HandlerFunc {
 			util.WebInternalError(c, "Failed to process resource parameter")
 			return
 		}
+		// Guard in-flight consent sessions against current public-client policy.
+		if err := oauth.ValidateClientAudiences(consent.ClientID, audience, realm.IsWildcardAudience); err != nil {
+			redirectURL := oauth.BuildErrorRedirectURL(consent.RedirectURI, consent.State,
+				oauth.ErrorCodeInvalidTarget, "Invalid resource parameter: "+err.Error())
+			util.WebSuccess(c, consentConfirmResponse{RedirectURL: redirectURL})
+			return
+		}
 
 		code, err := oauth.GenerateAuthorizationCode()
 		if err != nil {

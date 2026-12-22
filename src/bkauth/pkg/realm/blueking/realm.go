@@ -150,22 +150,17 @@ func parseBluekingResource(item string) (resType, name, apiName string, err erro
 		if api == "" {
 			return "", "", "", fmt.Errorf("invalid resource: empty api name in %q", item)
 		}
+		if gwName == wildcard && api != wildcard {
+			return "", "", "", fmt.Errorf(
+				"invalid resource: %q must be %q to span all gateways",
+				item,
+				allGatewayAPIsAudience,
+			)
+		}
 		return typeAPI, gwName, api, nil
 	}
 
 	return "", "", "", fmt.Errorf("invalid resource: unrecognized format %q", item)
-}
-
-func (r *bluekingRealm) ValidateResources(_ context.Context, resources []string) error {
-	if len(resources) == 0 {
-		return fmt.Errorf("empty resource list")
-	}
-	for _, item := range resources {
-		if _, _, _, err := parseBluekingResource(item); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func (r *bluekingRealm) ExtractAudiences(_ context.Context, resources []string) ([]string, error) {

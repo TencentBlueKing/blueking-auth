@@ -97,16 +97,10 @@ func parseServiceItem(item string) (string, error) {
 	return name, nil
 }
 
-func (r *devopsRealm) ValidateResources(_ context.Context, resources []string) error {
-	if len(resources) == 0 {
-		return fmt.Errorf("empty resource list")
-	}
-	for _, item := range resources {
-		if _, err := parseServiceItem(item); err != nil {
-			return err
-		}
-	}
-	return nil
+// IsWildcardAudience always returns false: this realm has no wildcard or
+// all-services audience form (see GrantableResourceTypes).
+func (r *devopsRealm) IsWildcardAudience(_ string) bool {
+	return false
 }
 
 func (r *devopsRealm) ExtractAudiences(_ context.Context, resources []string) ([]string, error) {
@@ -149,7 +143,7 @@ func (r *devopsRealm) ResolveResourceDisplay(_ context.Context, resources []stri
 	return serviceDisplay(names), nil
 }
 
-// ValidateAudiences accepts the same tokens as ValidateResources. This realm
+// ValidateAudiences accepts the same tokens as ExtractAudiences. This realm
 // grants whole services, so a client asking for one and a user picking one name
 // the same thing; the two are still checked through separate entry points
 // because nothing guarantees that stays true.

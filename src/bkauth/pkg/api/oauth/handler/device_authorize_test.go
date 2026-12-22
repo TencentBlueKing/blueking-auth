@@ -158,6 +158,32 @@ var _ = Describe("DeviceAuthorizeRequest.Validate", func() {
 		Expect(validReq.Resources).To(Equal([]string{"mcp:s1", "gateway:bk-paas/api:get_users"}))
 	})
 
+	DescribeTable("should reject wildcard resources for public clients",
+		func(resources []string) {
+			spec := validFlowSpec
+			spec.ID = "dcr_abc123"
+			util.SetClientID(c, spec.ID)
+			validReq.ClientID = spec.ID
+			validReq.Resources = resources
+			clientSvc.EXPECT().GetFlowSpec(gomock.Any(), spec.ID).Return(spec, nil)
+
+			oauthErr, ok := oauth.AsOAuthError(validReq.Validate(c, clientSvc))
+			Expect(ok).To(BeTrue())
+			Expect(oauthErr.Code).To(Equal(oauth.ErrorCodeInvalidTarget))
+			Expect(oauthErr.Description).To(ContainSubstring("wildcard"))
+		},
+		Entry("all MCP servers", []string{"mcp:*"}),
+		Entry("all APIs of one gateway", []string{"gateway:bk-paas/api:*"}),
+		Entry("all APIs of all gateways", []string{"gateway:*/api:*"}),
+	)
+
+	It("should accept wildcard resources for confidential clients", func() {
+		clientSvc.EXPECT().GetFlowSpec(gomock.Any(), clientID).Return(validFlowSpec, nil)
+		validReq.Resources = []string{"mcp:*", "gateway:bk-paas/api:*", "gateway:*/api:*"}
+
+		Expect(validReq.Validate(c, clientSvc)).To(Succeed())
+	})
+
 	It("should pass with all valid parameters", func() {
 		clientSvc.EXPECT().GetFlowSpec(gomock.Any(), clientID).Return(validFlowSpec, nil)
 

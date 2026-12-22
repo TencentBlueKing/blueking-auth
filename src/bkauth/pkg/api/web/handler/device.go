@@ -154,9 +154,18 @@ func NewDeviceConfirmHandler(cfg *config.Config) gin.HandlerFunc {
 
 		var audience []string
 		if len(dc.Resources) > 0 && oauth.IsValidRealm(dc.RealmName) {
-			if aud, err := oauth.GetRealm(dc.RealmName).ExtractAudiences(ctx, dc.Resources); err == nil {
-				audience = aud
+			realm := oauth.GetRealm(dc.RealmName)
+			aud, err := realm.ExtractAudiences(ctx, dc.Resources)
+			if err != nil {
+				util.WebInternalError(c, "failed to process resource parameter")
+				return
 			}
+			// Guard in-flight device codes against current public-client policy.
+			if err := oauth.ValidateClientAudiences(dc.ClientID, aud, realm.IsWildcardAudience); err != nil {
+				util.WebInvalidArgumentError(c, "invalid resource parameter: "+err.Error())
+				return
+			}
+			audience = aud
 		}
 		if audience == nil {
 			audience = []string{}

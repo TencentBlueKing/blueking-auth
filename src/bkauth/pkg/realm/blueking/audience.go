@@ -107,6 +107,14 @@ func parseBluekingAudience(aud string) (resType, name, apiName string, err error
 	return "", "", "", fmt.Errorf("invalid audience: unrecognized format %q", aud)
 }
 
+func (r *bluekingRealm) IsWildcardAudience(aud string) bool {
+	_, name, apiName, err := parseBluekingAudience(aud)
+	if err != nil {
+		return false
+	}
+	return name == wildcard || apiName == wildcard
+}
+
 func (r *bluekingRealm) ValidateAudiences(_ context.Context, audiences []string) error {
 	if len(audiences) == 0 {
 		return fmt.Errorf("empty audience list")

@@ -80,7 +80,7 @@ func ValidateLogoURI(raw string) error {
 // NormalizeResources cleans up the resource indicators of one request, which
 // RFC 8707 Section 2 carries as a repeated resource parameter, and checks the
 // bounds that hold for every realm. What an indicator may say is the realm's
-// grammar, checked by Realm.ValidateResources.
+// grammar, checked by Realm.ExtractAudiences.
 //
 // Surrounding whitespace is stripped, an empty indicator is dropped, and an
 // indicator repeated byte for byte is kept once, in the position it first
@@ -125,4 +125,16 @@ func NormalizeResources(resources []string) ([]string, error) {
 	}
 
 	return normalized, nil
+}
+
+// ValidateClientAudiences enforces client-level audience restrictions.
+// Public clients are not allowed to hold wildcard audiences.
+func ValidateClientAudiences(clientID string, audiences []string, isWildcard func(string) bool) error {
+	if !IsPublicClient(clientID) || isWildcard == nil {
+		return nil
+	}
+	if idx := slices.IndexFunc(audiences, isWildcard); idx >= 0 {
+		return fmt.Errorf("wildcard resource %s is not allowed for public clients", audiences[idx])
+	}
+	return nil
 }
