@@ -231,7 +231,7 @@ func (r *bluekingRealm) ResolveResourceDisplay(
 				gwMap[name] = gs
 				gwOrder = append(gwOrder, name)
 			}
-			if apiName == "*" {
+			if apiName == wildcard {
 				gs.allAPIs = true
 			} else if !gs.seen[apiName] {
 				gs.seen[apiName] = true
@@ -267,7 +267,7 @@ func (r *bluekingRealm) ResolveResourceDisplay(
 			gs := gwMap[gwName]
 			ri := ResourceItem{Name: gwName, DisplayName: gwName}
 			if gs.allAPIs {
-				ri.Items = []ResourceItem{{Name: "*", DisplayName: "所有 API"}}
+				ri.Items = []ResourceItem{{Name: wildcard, DisplayName: displayAllAPIs}}
 			} else {
 				ri.Items = gs.apis
 			}
@@ -284,7 +284,7 @@ func (r *bluekingRealm) ResolveResourceDisplay(
 }
 
 func (r *bluekingRealm) fetchMCPTitles(ctx context.Context, tenantID string, names []string) map[string]string {
-	if r.newLookupClient == nil {
+	if len(names) == 0 || r.newLookupClient == nil {
 		return nil
 	}
 

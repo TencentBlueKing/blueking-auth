@@ -106,6 +106,12 @@ var _ = Describe("bluekingRealm", func() {
 	})
 
 	Describe("ResolveResourceDisplay", func() {
+		// Isolate parsing/grouping specs from global bkapigateway state so they
+		// never issue real HTTP calls even if bkapigateway.Init ran elsewhere.
+		BeforeEach(func() {
+			r = &bluekingRealm{}
+		})
+
 		It("should parse a single MCP resource", func() {
 			display, err := r.ResolveResourceDisplay(ctx, "", []string{"mcp:bk-cmdb-mcp-server"})
 			require.NoError(GinkgoT(), err)
@@ -206,19 +212,22 @@ var _ = Describe("bluekingRealm", func() {
 
 	Describe("ResolveResourceDisplay with LookupClient", func() {
 		var (
-			ctl        *gomock.Controller
-			mockClient *mock.MockLookupClient
-			realm      *bluekingRealm
-			builtFor   string
+			ctl         *gomock.Controller
+			mockClient  *mock.MockLookupClient
+			realm       *bluekingRealm
+			builtFor    string
+			lookupCalls int
 		)
 
 		BeforeEach(func() {
 			ctl = gomock.NewController(GinkgoT())
 			mockClient = mock.NewMockLookupClient(ctl)
 			builtFor = ""
+			lookupCalls = 0
 			realm = &bluekingRealm{
 				newLookupClient: func(tenantID string) bkapigateway.LookupClient {
 					builtFor = tenantID
+					lookupCalls++
 					return mockClient
 				},
 			}
@@ -242,6 +251,7 @@ var _ = Describe("bluekingRealm", func() {
 
 			display, err := realm.ResolveResourceDisplay(ctx, "tenant-a", []string{"mcp:bk-cmdb"})
 			require.NoError(GinkgoT(), err)
+			assert.Equal(GinkgoT(), 1, lookupCalls)
 			assert.Equal(GinkgoT(), "tenant-a", builtFor)
 			groups := display.([]ResourceGroup)
 			require.Len(GinkgoT(), groups, 1)
@@ -259,6 +269,7 @@ var _ = Describe("bluekingRealm", func() {
 
 			display, err := realm.ResolveResourceDisplay(ctx, "tenant-a", []string{"mcp:s1", "mcp:s2"})
 			require.NoError(GinkgoT(), err)
+			assert.Equal(GinkgoT(), 1, lookupCalls)
 			assert.Equal(GinkgoT(), "tenant-a", builtFor)
 			groups := display.([]ResourceGroup)
 			require.Len(GinkgoT(), groups[0].Items, 2)
@@ -290,6 +301,7 @@ var _ = Describe("bluekingRealm", func() {
 
 			display, err := realm.ResolveResourceDisplay(ctx, "tenant-a", []string{"mcp:s1"})
 			require.NoError(GinkgoT(), err)
+			assert.Equal(GinkgoT(), 1, lookupCalls)
 			assert.Equal(GinkgoT(), "tenant-a", builtFor)
 			groups := display.([]ResourceGroup)
 			assert.Equal(GinkgoT(), "s1", groups[0].Items[0].DisplayName)
@@ -312,7 +324,7 @@ var _ = Describe("bluekingRealm", func() {
 		It("should skip wildcard when querying upstream", func() {
 			display, err := realm.ResolveResourceDisplay(ctx, "tenant-a", []string{"mcp:*"})
 			require.NoError(GinkgoT(), err)
-			assert.Empty(GinkgoT(), builtFor)
+			assert.Zero(GinkgoT(), lookupCalls)
 			groups := display.([]ResourceGroup)
 			require.Len(GinkgoT(), groups, 1)
 			require.Len(GinkgoT(), groups[0].Items, 1)
@@ -329,6 +341,7 @@ var _ = Describe("bluekingRealm", func() {
 
 			display, err := realm.ResolveResourceDisplay(ctx, "tenant-a", []string{"mcp:*", "mcp:s1"})
 			require.NoError(GinkgoT(), err)
+			assert.Equal(GinkgoT(), 1, lookupCalls)
 			assert.Equal(GinkgoT(), "tenant-a", builtFor)
 			groups := display.([]ResourceGroup)
 			require.Len(GinkgoT(), groups[0].Items, 2)
@@ -339,7 +352,7 @@ var _ = Describe("bluekingRealm", func() {
 		It("should not call LookupMCPServer when only gateway resources present", func() {
 			display, err := realm.ResolveResourceDisplay(ctx, "tenant-a", []string{"gateway:gw/api:*"})
 			require.NoError(GinkgoT(), err)
-			assert.Empty(GinkgoT(), builtFor)
+			assert.Zero(GinkgoT(), lookupCalls)
 			groups := display.([]ResourceGroup)
 			require.Len(GinkgoT(), groups, 1)
 			assert.Equal(GinkgoT(), "api", groups[0].Type)
@@ -364,6 +377,7 @@ var _ = Describe("bluekingRealm", func() {
 			display, err := realm.ResolveResourceDisplay(ctx, "tenant-a",
 				[]string{"mcp:s1", "gateway:gw/api:get_host"})
 			require.NoError(GinkgoT(), err)
+			assert.Equal(GinkgoT(), 1, lookupCalls)
 			assert.Equal(GinkgoT(), "tenant-a", builtFor)
 			groups := display.([]ResourceGroup)
 			require.Len(GinkgoT(), groups, 2)
