@@ -19,6 +19,8 @@
 package handler
 
 import (
+	"fmt"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -26,13 +28,15 @@ import (
 )
 
 var _ = Describe("ClientRegistrationRequest.Validate", func() {
+	var defaultPolicy *oauth.DCRRedirectURIPolicy
+
 	It("should reject blank client_name (whitespace only)", func() {
 		req := ClientRegistrationRequest{
 			ClientName:   "   ",
-			RedirectURIs: []string{"https://example.com/cb"},
+			RedirectURIs: []string{"http://localhost:8080/cb"},
 		}
 
-		err := req.Validate()
+		err := req.Validate(defaultPolicy)
 
 		Expect(err).To(HaveOccurred())
 		oauthErr, ok := oauth.AsOAuthError(err)
@@ -43,10 +47,10 @@ var _ = Describe("ClientRegistrationRequest.Validate", func() {
 	It("should default grant_types to authorization_code + refresh_token", func() {
 		req := ClientRegistrationRequest{
 			ClientName:   "My App",
-			RedirectURIs: []string{"https://example.com/cb"},
+			RedirectURIs: []string{"http://localhost:8080/cb"},
 		}
 
-		err := req.Validate()
+		err := req.Validate(defaultPolicy)
 
 		Expect(err).NotTo(HaveOccurred())
 		Expect(req.GrantTypes).To(Equal([]string{
@@ -59,11 +63,11 @@ var _ = Describe("ClientRegistrationRequest.Validate", func() {
 		func(grants []string) {
 			req := ClientRegistrationRequest{
 				ClientName:   "My App",
-				RedirectURIs: []string{"https://example.com/cb"},
+				RedirectURIs: []string{"http://localhost:8080/cb"},
 				GrantTypes:   grants,
 			}
 
-			oauthErr, ok := oauth.AsOAuthError(req.Validate())
+			oauthErr, ok := oauth.AsOAuthError(req.Validate(defaultPolicy))
 			Expect(ok).To(BeTrue())
 			Expect(oauthErr.Code).To(Equal(oauth.ErrorCodeInvalidClientMetadata))
 		},
@@ -78,13 +82,13 @@ var _ = Describe("ClientRegistrationRequest.Validate", func() {
 	It("should deduplicate grant_types", func() {
 		req := ClientRegistrationRequest{
 			ClientName:   "My App",
-			RedirectURIs: []string{"https://example.com/cb"},
+			RedirectURIs: []string{"http://localhost:8080/cb"},
 			GrantTypes: []string{
 				oauth.GrantTypeAuthorizationCode, oauth.GrantTypeRefreshToken, oauth.GrantTypeAuthorizationCode,
 			},
 		}
 
-		err := req.Validate()
+		err := req.Validate(defaultPolicy)
 
 		Expect(err).NotTo(HaveOccurred())
 		Expect(req.GrantTypes).To(Equal([]string{oauth.GrantTypeAuthorizationCode, oauth.GrantTypeRefreshToken}))
@@ -93,11 +97,11 @@ var _ = Describe("ClientRegistrationRequest.Validate", func() {
 	It("should reject invalid logo_uri", func() {
 		req := ClientRegistrationRequest{
 			ClientName:   "My App",
-			RedirectURIs: []string{"https://example.com/cb"},
+			RedirectURIs: []string{"http://localhost:8080/cb"},
 			LogoURI:      "ftp://invalid.com/logo.png",
 		}
 
-		err := req.Validate()
+		err := req.Validate(defaultPolicy)
 
 		Expect(err).To(HaveOccurred())
 		oauthErr, ok := oauth.AsOAuthError(err)
@@ -105,13 +109,60 @@ var _ = Describe("ClientRegistrationRequest.Validate", func() {
 		Expect(oauthErr.Code).To(Equal(oauth.ErrorCodeInvalidClientMetadata))
 	})
 
-	It("should reject invalid redirect_uris", func() {
+	DescribeTable("should reject disallowed redirect_uris under default loopback-only policy",
+		func(uris []string) {
+			req := ClientRegistrationRequest{
+				ClientName:   "My App",
+				RedirectURIs: uris,
+			}
+
+			err := req.Validate(defaultPolicy)
+
+			Expect(err).To(HaveOccurred())
+			oauthErr, ok := oauth.AsOAuthError(err)
+			Expect(ok).To(BeTrue())
+			Expect(oauthErr.Code).To(Equal(oauth.ErrorCodeInvalidRedirectURI))
+		},
+		Entry("malformed URI", []string{"not-a-url"}),
+		Entry("unlisted external https", []string{"https://evil.com/cb"}),
+		Entry("non-loopback plain http", []string{"http://evil.com/cb"}),
+		Entry("unlisted custom scheme", []string{"cursor://anysphere.cursor-mcp/oauth/callback"}),
+		Entry("mixed array with one disallowed URI fails whole request", []string{
+			"http://localhost:8787/callback",
+			"https://evil.com/cb",
+		}),
+	)
+
+	It("should accept allowlisted external https and custom scheme URIs", func() {
+		policy := oauth.NewDCRRedirectURIPolicy(
+			[]string{"*.example.com", "www.cursor.com"},
+			[]string{"cursor://anysphere.cursor-mcp/"},
+		)
+
 		req := ClientRegistrationRequest{
-			ClientName:   "My App",
-			RedirectURIs: []string{"not-a-url"},
+			ClientName: "Cursor",
+			RedirectURIs: []string{
+				"cursor://anysphere.cursor-mcp/oauth/callback",
+				"https://www.cursor.com/agents/mcp/oauth/callback",
+				"https://app.example.com/oauth/callback",
+				"http://localhost:8787/callback",
+			},
 		}
 
-		err := req.Validate()
+		Expect(req.Validate(policy)).To(Succeed())
+	})
+
+	It("should reject when distinct redirect_uris exceed maximum count", func() {
+		uris := make([]string, 0, oauth.MaxDCRRedirectURICount+1)
+		for i := 0; i <= oauth.MaxDCRRedirectURICount; i++ {
+			uris = append(uris, fmt.Sprintf("http://127.0.0.1:%d/cb", 8000+i))
+		}
+		req := ClientRegistrationRequest{
+			ClientName:   "My App",
+			RedirectURIs: uris,
+		}
+
+		err := req.Validate(defaultPolicy)
 
 		Expect(err).To(HaveOccurred())
 		oauthErr, ok := oauth.AsOAuthError(err)
@@ -119,27 +170,34 @@ var _ = Describe("ClientRegistrationRequest.Validate", func() {
 		Expect(oauthErr.Code).To(Equal(oauth.ErrorCodeInvalidRedirectURI))
 	})
 
-	It("should deduplicate redirect_uris", func() {
+	It("should deduplicate redirect_uris before checking count", func() {
+		uris := make([]string, 0, oauth.MaxDCRRedirectURICount+2)
+		for i := 0; i < oauth.MaxDCRRedirectURICount; i++ {
+			uris = append(uris, fmt.Sprintf("http://127.0.0.1:%d/cb", 8000+i))
+		}
+		// Duplicates push raw length past MaxDCRRedirectURICount, but distinct count is within limit.
+		uris = append(uris, uris[0], uris[1])
+
 		req := ClientRegistrationRequest{
 			ClientName:   "My App",
-			RedirectURIs: []string{"https://example.com/cb", "https://example.com/cb"},
+			RedirectURIs: uris,
 		}
 
-		err := req.Validate()
+		err := req.Validate(defaultPolicy)
 
 		Expect(err).NotTo(HaveOccurred())
-		Expect(req.RedirectURIs).To(Equal([]string{"https://example.com/cb"}))
+		Expect(req.RedirectURIs).To(HaveLen(oauth.MaxDCRRedirectURICount))
 	})
 
 	It("should pass with valid input", func() {
 		req := ClientRegistrationRequest{
 			ClientName:   "My App",
-			RedirectURIs: []string{"https://example.com/cb"},
+			RedirectURIs: []string{"http://127.0.0.1:8080/cb"},
 			GrantTypes:   []string{oauth.GrantTypeAuthorizationCode},
 			LogoURI:      "https://example.com/logo.png",
 		}
 
-		err := req.Validate()
+		err := req.Validate(defaultPolicy)
 
 		Expect(err).NotTo(HaveOccurred())
 	})

@@ -19,6 +19,8 @@
 package oauth_test
 
 import (
+	"strings"
+
 	. "github.com/onsi/ginkgo/v2"
 	"github.com/stretchr/testify/assert"
 
@@ -33,59 +35,215 @@ var _ = Describe("Redirect", func() {
 			},
 			Entry("127.0.0.1", "127.0.0.1", true),
 			Entry("localhost", "localhost", true),
+			Entry("uppercase LOCALHOST", "LOCALHOST", true),
+			Entry("IPv6 ::1", "::1", true),
 			Entry("[::1]", "[::1]", true),
+			Entry("trailing dot localhost.", "localhost.", false),
+			Entry("lookalike localhost.evil.com", "localhost.evil.com", false),
 			Entry("example.com", "example.com", false),
 			Entry("192.168.1.1", "192.168.1.1", false),
+			Entry("127.0.0.2", "127.0.0.2", false),
 			Entry("0.0.0.0", "0.0.0.0", false),
 			Entry("empty", "", false),
 		)
 	})
 
-	Describe("ValidateRedirectURI", func() {
-		DescribeTable("cases",
-			func(uri string, wantOK bool) {
-				err := oauth.ValidateRedirectURI(uri)
-				if wantOK {
-					assert.NoError(GinkgoT(), err, "expected valid but got: %v", err)
-				} else {
-					assert.Error(GinkgoT(), err, "expected invalid but passed validation")
-				}
+	Describe("ValidateDCRRedirectURIAllowlist", func() {
+		It("accepts valid exact, wildcard, and private enterprise TLD entries", func() {
+			err := oauth.ValidateDCRRedirectURIAllowlist(
+				[]string{"www.cursor.com", "*.example.com", "*.dev.example.com", "*.corp.internal"},
+				[]string{"cursor://anysphere.cursor-mcp/oauth/callback", "vscode://publisher.extension/"},
+			)
+			assert.NoError(GinkgoT(), err)
+		})
+
+		DescribeTable("invalid allowedHTTPSHosts entries",
+			func(hosts []string) {
+				err := oauth.ValidateDCRRedirectURIAllowlist(hosts, nil)
+				assert.Error(GinkgoT(), err)
 			},
-			// Valid URIs
-			Entry("https", "https://example.com/callback", true),
-			Entry("http", "http://example.com/callback", true),
-			Entry("http loopback", "http://127.0.0.1/callback", true),
-			Entry("http loopback with port", "http://127.0.0.1:8080/callback", true),
-			Entry("http localhost", "http://localhost/callback", true),
-			Entry("https with port", "https://example.com:8443/callback", true),
-			Entry("app scheme vscode", "vscode://publisher.extension/callback", true),
-			Entry("app scheme cursor", "cursor://auth/callback", true),
-			Entry("custom scheme", "com.example.app://oauth/redirect", true),
-
-			// Invalid: empty
-			Entry("empty string", "", false),
-
-			// Invalid: no scheme
-			Entry("no scheme", "example.com/callback", false),
-
-			// Invalid: http/https without host
-			Entry("http no host", "http:///callback", false),
-			Entry("https no host", "https:///callback", false),
-
-			// Invalid: forbidden schemes
-			Entry("file scheme", "file:///etc/passwd", false),
-			Entry("data scheme", "data:text/html,<h1>hi</h1>", false),
-			Entry("javascript scheme", "javascript:alert(1)", false),
-			Entry("ftp scheme", "ftp://example.com/file", false),
-
-			// Invalid: fragment
-			Entry("fragment", "https://example.com/callback#section", false),
-			Entry("empty fragment", "https://example.com/callback#", false),
-
-			// Invalid: userinfo
-			Entry("userinfo", "https://user:pass@example.com/callback", false),
-			Entry("user only", "https://user@example.com/callback", false),
+			Entry("empty entry", []string{""}),
+			Entry("whitespace padded", []string{" example.com "}),
+			Entry("internal whitespace", []string{"foo bar.example.com"}),
+			Entry("contains scheme", []string{"https://example.com"}),
+			Entry("contains port", []string{"example.com:8443"}),
+			Entry("contains path", []string{"example.com/callback"}),
+			Entry("bare wildcard", []string{"*"}),
+			Entry("single-label wildcard TLD", []string{"*.com"}),
+			Entry("multi-label ICANN public suffix co.uk", []string{"*.co.uk"}),
+			Entry("multi-label ICANN public suffix com.cn", []string{"*.com.cn"}),
+			Entry("managed public suffix github.io", []string{"*.github.io"}),
+			Entry("managed public suffix vercel.app", []string{"*.vercel.app"}),
+			Entry("double wildcard", []string{"*.*.example.com"}),
+			Entry("embedded wildcard", []string{"a.*.example.com"}),
+			Entry("leading dot without asterisk", []string{".example.com"}),
+			Entry("trailing dot", []string{"example.com."}),
+			Entry("consecutive dots", []string{"a..example.com"}),
+			Entry("leading hyphen in label", []string{"-bad.example.com"}),
+			Entry("trailing hyphen in label", []string{"bad-.example.com"}),
+			Entry("invalid DNS character", []string{"bad_host.example.com"}),
+			Entry("label exceeding 63 chars", []string{strings.Repeat("a", 64) + ".example.com"}),
+			Entry("IP literal", []string{"192.0.2.10"}),
+			Entry("wildcard IP literal", []string{"*.0.2.10"}),
 		)
+
+		DescribeTable("invalid allowedCustomSchemePrefixes entries",
+			func(prefixes []string) {
+				err := oauth.ValidateDCRRedirectURIAllowlist(nil, prefixes)
+				assert.Error(GinkgoT(), err)
+			},
+			Entry("empty entry", []string{""}),
+			Entry("whitespace padded", []string{" cursor://anysphere.cursor-mcp/ "}),
+			Entry("internal whitespace", []string{"vscode://publisher.extension/a b"}),
+			Entry("opaque urn without ://", []string{"urn:ietf:wg:oauth:2.0:oob"}),
+			Entry("http scheme", []string{"http://example.com/cb"}),
+			Entry("https scheme", []string{"https://example.com/cb"}),
+			Entry("forbidden javascript scheme", []string{"javascript://alert(1)"}),
+			Entry("forbidden vbscript scheme", []string{"vbscript://msgbox(1)"}),
+			Entry("missing authority", []string{"cursor:///oauth/callback"}),
+			Entry("contains userinfo", []string{"cursor://user@anysphere.cursor-mcp/oauth/callback"}),
+			Entry("contains query", []string{"cursor://anysphere.cursor-mcp/oauth/callback?a=1"}),
+			Entry("contains fragment", []string{"cursor://anysphere.cursor-mcp/oauth/callback#frag"}),
+			Entry("contains backslash", []string{"vscode://publisher.extension/a\\b"}),
+			Entry("contains dot-dot segment", []string{"cursor://anysphere.cursor-mcp/../callback"}),
+		)
+	})
+
+	Describe("DCRRedirectURIPolicy.Validate", func() {
+		It("nil policy accepts loopback only (safe default)", func() {
+			var p *oauth.DCRRedirectURIPolicy
+			assert.NoError(GinkgoT(), p.Validate("http://127.0.0.1:8080/callback"))
+			assert.NoError(GinkgoT(), p.Validate("http://localhost/callback"))
+			assert.NoError(GinkgoT(), p.Validate("http://LOCALHOST:3118/callback"))
+			assert.NoError(GinkgoT(), p.Validate("http://[::1]:8080/callback"))
+			assert.NoError(GinkgoT(), p.Validate("https://localhost:8443/callback"))
+			assert.NoError(GinkgoT(), p.Validate("https://127.0.0.1:8443/callback"))
+			assert.NoError(GinkgoT(), p.Validate("https://[::1]:8443/callback"))
+
+			assert.Error(GinkgoT(), p.Validate("https://example.com/callback"))
+			assert.Error(GinkgoT(), p.Validate("http://example.com/callback"))
+			assert.Error(GinkgoT(), p.Validate("cursor://anysphere.cursor-mcp/oauth/callback"))
+		})
+
+		It("NewDCRRedirectURIPolicy ignores invalid entries while keeping valid ones", func() {
+			p := oauth.NewDCRRedirectURIPolicy(
+				[]string{"*.com", "www.cursor.com"},
+				[]string{"javascript://alert(1)", "cursor://anysphere.cursor-mcp/"},
+			)
+			assert.NoError(GinkgoT(), p.Validate("https://www.cursor.com/agents/mcp/oauth/callback"))
+			assert.NoError(GinkgoT(), p.Validate("cursor://anysphere.cursor-mcp/oauth/callback"))
+			assert.Error(GinkgoT(), p.Validate("https://evil.test/callback"))
+			assert.Error(GinkgoT(), p.Validate("javascript://alert(1)"))
+		})
+
+		Context("with configured allowlists", func() {
+			var policy *oauth.DCRRedirectURIPolicy
+
+			BeforeEach(func() {
+				policy = oauth.NewDCRRedirectURIPolicy(
+					[]string{
+						"*.example.com",
+						"antigravity.google",
+						"www.cursor.com",
+						"vscode.dev",
+					},
+					[]string{
+						"cursor://anysphere.cursor-mcp/oauth/callback",
+						"vscode://publisher.extension/",
+						"vscode://scoped.extension/oauth/",
+						"myapp://oauth",
+					},
+				)
+			})
+
+			DescribeTable("cases",
+				func(uri string, wantOK bool) {
+					err := policy.Validate(uri)
+					if wantOK {
+						assert.NoError(GinkgoT(), err, "expected valid but got: %v", err)
+					} else {
+						assert.Error(GinkgoT(), err, "expected invalid but passed validation")
+					}
+				},
+				// Loopback
+				Entry("http 127.0.0.1", "http://127.0.0.1/callback", true),
+				Entry("http 127.0.0.1 with port", "http://127.0.0.1:33418/", true),
+				Entry("http localhost", "http://localhost:8787/callback", true),
+				Entry("http IPv6 loopback", "http://[::1]:9000/cb", true),
+				Entry("https localhost", "https://localhost:5173/mcp/callback", true),
+				Entry("https 127.0.0.1", "https://127.0.0.1:8443/callback", true),
+				Entry("https IPv6 loopback", "https://[::1]:8443/callback", true),
+
+				// HTTPS allowlist
+				Entry("exact allowed https host", "https://antigravity.google/oauth-callback", true),
+				Entry("exact allowed https host uppercase", "HTTPS://WWW.CURSOR.COM/agents/mcp/oauth/callback", true),
+				Entry("exact allowed https host with port", "https://vscode.dev:443/redirect", true),
+				Entry("wildcard subdomain direct child", "https://app.example.com/oauth/callback", true),
+				Entry("wildcard subdomain nested", "https://sub.dev.example.com/oauth/callback", true),
+				Entry("wildcard subdomain numeric label", "https://123.example.com/oauth/callback", true),
+
+				// HTTPS rejections
+				Entry("unlisted external https host", "https://untrusted.test/callback", false),
+				Entry("bare domain does not match *.example.com", "https://example.com/callback", false),
+				Entry("lookalike suffix evilexample.com", "https://evilexample.com/callback", false),
+				Entry("lookalike prefix example.com.evil.test", "https://example.com.evil.test/callback", false),
+				Entry("malformed wildcard host against *.example.com", "https://*.example.com/callback", false),
+				Entry("leading double-dot host against *.example.com", "https://..example.com/callback", false),
+				Entry("consecutive dots host against *.example.com", "https://a..example.com/callback", false),
+				Entry("leading hyphen label against *.example.com", "https://-bad.example.com/callback", false),
+				Entry("non-DNS sub-delim host against *.example.com", "https://foo;bar.example.com/callback", false),
+				Entry("non-loopback IP over https", "https://192.0.2.10:8443/callback", false),
+
+				// Non-loopback plain HTTP always rejected (even if host is in HTTPS allowlist)
+				Entry("plain http on allowed domain rejected", "http://app.example.com/oauth/callback", false),
+				Entry("plain http on external domain rejected", "http://untrusted.test/callback", false),
+				Entry("plain http on non-loopback IP rejected", "http://192.0.2.10:8080/callback", false),
+				Entry("plain http on 0.0.0.0 rejected", "http://0.0.0.0:8777/mcp/oauth/callback", false),
+
+				// Custom scheme allowlist
+				Entry("exact custom scheme path", "cursor://anysphere.cursor-mcp/oauth/callback", true),
+				Entry("exact custom scheme path case-insensitive scheme/host", "CURSOR://AnySphere.Cursor-MCP/oauth/callback", true),
+				Entry("exact custom scheme rejects sibling path", "cursor://anysphere.cursor-mcp/oauth/callback-evil", false),
+				Entry("exact custom scheme rejects sub-path", "cursor://anysphere.cursor-mcp/oauth/callback/extra", false),
+				Entry("exact custom scheme rejects encoded slash", "cursor://anysphere.cursor-mcp/oauth%2fcallback", false),
+				Entry("root prefix custom scheme allows dynamic path", "vscode://publisher.extension/mcp/server-a/oauth/callback", true),
+				Entry("sub-directory prefix custom scheme allows child path", "vscode://scoped.extension/oauth/callback", true),
+				Entry("sub-directory prefix custom scheme rejects sibling prefix", "vscode://scoped.extension/oauth-evil/callback", false),
+				Entry("sub-directory prefix custom scheme rejects encoded slash", "vscode://scoped.extension/oauth%2fcallback", false),
+				Entry("authority-only custom scheme allows any path", "myapp://oauth/custom/callback", true),
+				Entry("unlisted custom scheme authority rejected", "cursor://anysphere.cursor-retrieval/oauth/callback", false),
+				Entry("unlisted custom scheme rejected", "otherapp://mcp-oauth/callback", false),
+				Entry("opaque urn oob rejected", "urn:ietf:wg:oauth:2.0:oob", false),
+
+				// Format invariants
+				Entry("empty string", "", false),
+				Entry("exceeds max length", "http://localhost/"+strings.Repeat("a", oauth.MaxDCRRedirectURILength), false),
+				Entry("trailing whitespace", "http://localhost:8080/callback ", false),
+				Entry("internal whitespace", "http://localhost:8080/call back", false),
+				Entry("no scheme", "example.com/callback", false),
+				Entry("http no host", "http:///callback", false),
+				Entry("https no host", "https:///callback", false),
+				Entry("file scheme", "file:///etc/passwd", false),
+				Entry("data scheme", "data:text/html,<h1>hi</h1>", false),
+				Entry("javascript scheme", "javascript:alert(1)", false),
+				Entry("vbscript scheme", "vbscript:msgbox(1)", false),
+				Entry("ftp scheme", "ftp://example.com/file", false),
+				Entry("empty trailing port on http loopback", "http://127.0.0.1:/callback", false),
+				Entry("empty trailing port on ipv6 loopback", "http://[::1]:/callback", false),
+				Entry("port zero on http loopback", "http://127.0.0.1:0/callback", false),
+				Entry("port above 65535 on http loopback", "http://127.0.0.1:65536/callback", false),
+				Entry("port above 65535 on https", "https://app.example.com:99999/callback", false),
+				Entry("max valid port 65535 on https", "https://app.example.com:65535/callback", true),
+				Entry("fragment", "https://app.example.com/callback#section", false),
+				Entry("empty fragment", "http://localhost/callback#", false),
+				Entry("userinfo", "https://app.example.com@evil.test/callback", false),
+				Entry("dot-dot path traversal", "vscode://publisher.extension/../escape", false),
+				Entry("percent-encoded dot-dot traversal", "vscode://scoped.extension/oauth/%2e%2e/escape", false),
+				Entry("percent-encoded slash dot-dot traversal", "vscode://scoped.extension/oauth/..%2fescape", false),
+				Entry("backslash traversal", "vscode://scoped.extension/oauth/..\\escape", false),
+				Entry("percent-encoded backslash traversal", "vscode://scoped.extension/oauth/%2e%2e%5cescape", false),
+			)
+		})
 	})
 	Describe("MatchRegisteredRedirectURI", func() {
 		DescribeTable("cases",
@@ -179,6 +337,24 @@ var _ = Describe("Redirect", func() {
 				"https://127.0.0.1/callback", "http://127.0.0.1:8080/callback", false),
 			Entry("127.0.0.1 vs localhost rejected",
 				"http://127.0.0.1/callback", "http://localhost:8080/callback", false),
+			Entry("loopback scheme and host case-insensitive",
+				"http://LOCALHOST/callback", "HTTP://localhost:9999/callback", true),
+			Entry("loopback path case-sensitive",
+				"http://localhost/Callback", "http://localhost:9999/callback", false),
+			Entry("loopback identical query matches",
+				"http://127.0.0.1/callback?mode=safe", "http://127.0.0.1:8080/callback?mode=safe", true),
+			Entry("loopback extra query rejected",
+				"http://127.0.0.1/callback", "http://127.0.0.1:8080/callback?injected=1", false),
+			Entry("loopback different query rejected",
+				"http://127.0.0.1/callback?mode=safe", "http://127.0.0.1:8080/callback?mode=evil", false),
+			Entry("loopback bare trailing question mark mismatch rejected",
+				"http://127.0.0.1/callback", "http://127.0.0.1:8080/callback?", false),
+			Entry("loopback fragment mismatch rejected",
+				"http://127.0.0.1/callback", "http://127.0.0.1:8080/callback#frag", false),
+			Entry("loopback empty fragment mismatch rejected",
+				"http://127.0.0.1/callback", "http://127.0.0.1:8080/callback#", false),
+			Entry("loopback userinfo mismatch rejected",
+				"http://127.0.0.1/callback", "http://user@127.0.0.1:8080/callback", false),
 		)
 	})
 })

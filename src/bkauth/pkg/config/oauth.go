@@ -24,6 +24,7 @@ import (
 	"net/url"
 	"strings"
 
+	"bkauth/pkg/oauth"
 	"bkauth/pkg/util"
 )
 
@@ -113,6 +114,14 @@ type OAuth struct {
 	RefreshTokenTTL int64
 	// DCREnabled indicates whether Dynamic Client Registration is enabled
 	DCREnabled bool
+	// DCRAllowedRedirectHTTPSHosts lists HTTPS hosts allowed as redirect_uri during DCR.
+	// Supports exact hostnames ("www.cursor.com") and dot-bounded subdomain wildcards
+	// ("*.example.com"). When empty, only loopback redirect URIs are accepted.
+	DCRAllowedRedirectHTTPSHosts []string
+	// DCRAllowedRedirectCustomSchemes lists custom-scheme URI rules allowed as
+	// redirect_uri during DCR (e.g., "cursor://anysphere.cursor-mcp/",
+	// "vscode://publisher.extension/").
+	DCRAllowedRedirectCustomSchemes []string
 	// DefaultRealmName is used for backward-compatible endpoints that don't specify a realm.
 	DefaultRealmName string
 	// IntrospectAllowedAppCodes controls which AppCodes may call the introspect
@@ -162,6 +171,13 @@ func (o *OAuth) load() error {
 	o.introspectAllowedMap = make(map[IntrospectAllowedAppCode]struct{}, len(o.IntrospectAllowedAppCodes))
 	for _, entry := range o.IntrospectAllowedAppCodes {
 		o.introspectAllowedMap[entry] = struct{}{}
+	}
+
+	if err := oauth.ValidateDCRRedirectURIAllowlist(
+		o.DCRAllowedRedirectHTTPSHosts,
+		o.DCRAllowedRedirectCustomSchemes,
+	); err != nil {
+		return fmt.Errorf("oauth.dcrRedirectURI: %w", err)
 	}
 
 	return o.ExternalTokenAdapter.load()

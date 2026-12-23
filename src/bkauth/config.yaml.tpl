@@ -51,6 +51,13 @@ bkLoginTokenName: "bk_token"
 oauth:
   defaultRealmName: "blueking"
   dcrEnabled: false
+  # Optional DCR redirect_uri allowlists. When empty, only loopback URIs
+  # (http/https on 127.0.0.1, localhost, [::1]) are accepted.
+  # dcrAllowedRedirectHTTPSHosts:
+  #   - "*.example.com"
+  #   - "www.cursor.com"
+  # dcrAllowedRedirectCustomSchemes:
+  #   - "cursor://anysphere.cursor-mcp/"
   accessTokenTTL: 7200
   refreshTokenTTL: 2592000
   introspectAllowedAppCodes:
