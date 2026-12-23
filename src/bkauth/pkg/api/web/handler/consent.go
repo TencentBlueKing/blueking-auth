@@ -83,7 +83,7 @@ func NewConsentInfoHandler() gin.HandlerFunc {
 		var resources any
 		realm := oauth.GetRealm(consent.RealmName)
 		if realm != nil {
-			resources, _ = realm.ResolveResourceDisplay(ctx, consent.Resources)
+			resources, _ = realm.ResolveResourceDisplay(ctx, util.GetTenantID(c), consent.Resources)
 		}
 
 		util.WebSuccess(c, consentInfoResponse{

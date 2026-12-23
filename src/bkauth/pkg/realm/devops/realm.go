@@ -126,7 +126,7 @@ func (r *devopsRealm) ExtractAudiences(_ context.Context, resources []string) ([
 	return audiences, nil
 }
 
-func (r *devopsRealm) ResolveResourceDisplay(_ context.Context, resources []string) (any, error) {
+func (r *devopsRealm) ResolveResourceDisplay(_ context.Context, _ string, resources []string) (any, error) {
 	if len(resources) == 0 {
 		return nil, fmt.Errorf("empty resource list")
 	}

@@ -100,7 +100,7 @@ func (r *gpuRealm) ExtractAudiences(_ context.Context, resources []string) ([]st
 	return []string{validResource}, nil
 }
 
-func (r *gpuRealm) ResolveResourceDisplay(_ context.Context, resources []string) (any, error) {
+func (r *gpuRealm) ResolveResourceDisplay(_ context.Context, _ string, resources []string) (any, error) {
 	if !isValidResources(resources) {
 		return nil, errInvalidResources(resources)
 	}

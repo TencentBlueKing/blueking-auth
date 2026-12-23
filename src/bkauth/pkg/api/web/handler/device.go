@@ -100,7 +100,9 @@ func NewDeviceVerifyHandler(cfg *config.Config) gin.HandlerFunc {
 		var resources any
 		realmName := dc.RealmName
 		if len(dc.Resources) > 0 && oauth.IsValidRealm(dc.RealmName) {
-			if display, err := oauth.GetRealm(dc.RealmName).ResolveResourceDisplay(ctx, dc.Resources); err == nil {
+			if display, err := oauth.GetRealm(dc.RealmName).ResolveResourceDisplay(
+				ctx, util.GetTenantID(c), dc.Resources,
+			); err == nil {
 				resources = display
 			}
 		}

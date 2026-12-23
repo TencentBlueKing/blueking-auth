@@ -139,8 +139,12 @@ type Realm interface {
 	// realm's to decide. A realm reads the list as one selection rather than one
 	// entry at a time: audiences are deduplicated across the whole list, and the
 	// display groups entries of the same kind.
+	//
+	// ResolveResourceDisplay scopes its upstream lookups to tenantID, on the
+	// same terms as ResolveAudienceDisplays; leaving tenantID empty yields only
+	// tenant-neutral data.
 	ExtractAudiences(ctx context.Context, resources []string) ([]string, error)
-	ResolveResourceDisplay(ctx context.Context, resources []string) (any, error)
+	ResolveResourceDisplay(ctx context.Context, tenantID string, resources []string) (any, error)
 
 	// IsWildcardAudience reports whether a canonical audience token represents
 	// a wildcard grant spanning multiple resources in this realm.
