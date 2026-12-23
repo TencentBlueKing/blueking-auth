@@ -24,7 +24,6 @@ import (
 	"net/url"
 	"strings"
 
-	"bkauth/pkg/oauth"
 	"bkauth/pkg/util"
 )
 
@@ -171,13 +170,6 @@ func (o *OAuth) load() error {
 	o.introspectAllowedMap = make(map[IntrospectAllowedAppCode]struct{}, len(o.IntrospectAllowedAppCodes))
 	for _, entry := range o.IntrospectAllowedAppCodes {
 		o.introspectAllowedMap[entry] = struct{}{}
-	}
-
-	if err := oauth.ValidateDCRRedirectURIAllowlist(
-		o.DCRAllowedRedirectHTTPSHosts,
-		o.DCRAllowedRedirectCustomSchemes,
-	); err != nil {
-		return fmt.Errorf("oauth.dcrRedirectURI: %w", err)
 	}
 
 	return o.ExternalTokenAdapter.load()

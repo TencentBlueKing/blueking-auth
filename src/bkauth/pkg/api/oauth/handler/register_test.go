@@ -134,10 +134,11 @@ var _ = Describe("ClientRegistrationRequest.Validate", func() {
 	)
 
 	It("should accept allowlisted external https and custom scheme URIs", func() {
-		policy := oauth.NewDCRRedirectURIPolicy(
+		policy, errs := oauth.NewDCRRedirectURIPolicy(
 			[]string{"*.example.com", "www.cursor.com"},
 			[]string{"cursor://anysphere.cursor-mcp/"},
 		)
+		Expect(errs).To(BeEmpty())
 
 		req := ClientRegistrationRequest{
 			ClientName: "Cursor",

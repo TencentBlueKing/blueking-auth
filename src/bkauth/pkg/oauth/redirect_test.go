@@ -48,19 +48,25 @@ var _ = Describe("Redirect", func() {
 		)
 	})
 
-	Describe("ValidateDCRRedirectURIAllowlist", func() {
+	Describe("NewDCRRedirectURIPolicy", func() {
 		It("accepts valid exact, wildcard, and private enterprise TLD entries", func() {
-			err := oauth.ValidateDCRRedirectURIAllowlist(
+			p, errs := oauth.NewDCRRedirectURIPolicy(
 				[]string{"www.cursor.com", "*.example.com", "*.dev.example.com", "*.corp.internal"},
-				[]string{"cursor://anysphere.cursor-mcp/oauth/callback", "vscode://publisher.extension/"},
+				[]string{
+					"cursor://anysphere.cursor-mcp/oauth/callback",
+					"vscode://publisher.extension/",
+					"myapp://oauth:8080/cb",
+				},
 			)
-			assert.NoError(GinkgoT(), err)
+			assert.Empty(GinkgoT(), errs)
+			assert.NoError(GinkgoT(), p.Validate("https://app.corp.internal/cb"))
+			assert.NoError(GinkgoT(), p.Validate("myapp://oauth:8080/cb"))
 		})
 
 		DescribeTable("invalid allowedHTTPSHosts entries",
 			func(hosts []string) {
-				err := oauth.ValidateDCRRedirectURIAllowlist(hosts, nil)
-				assert.Error(GinkgoT(), err)
+				_, errs := oauth.NewDCRRedirectURIPolicy(hosts, nil)
+				assert.NotEmpty(GinkgoT(), errs)
 			},
 			Entry("empty entry", []string{""}),
 			Entry("whitespace padded", []string{" example.com "}),
@@ -87,10 +93,10 @@ var _ = Describe("Redirect", func() {
 			Entry("wildcard IP literal", []string{"*.0.2.10"}),
 		)
 
-		DescribeTable("invalid allowedCustomSchemePrefixes entries",
-			func(prefixes []string) {
-				err := oauth.ValidateDCRRedirectURIAllowlist(nil, prefixes)
-				assert.Error(GinkgoT(), err)
+		DescribeTable("invalid allowedCustomSchemes entries",
+			func(schemes []string) {
+				_, errs := oauth.NewDCRRedirectURIPolicy(nil, schemes)
+				assert.NotEmpty(GinkgoT(), errs)
 			},
 			Entry("empty entry", []string{""}),
 			Entry("whitespace padded", []string{" cursor://anysphere.cursor-mcp/ "}),
@@ -101,12 +107,30 @@ var _ = Describe("Redirect", func() {
 			Entry("forbidden javascript scheme", []string{"javascript://alert(1)"}),
 			Entry("forbidden vbscript scheme", []string{"vbscript://msgbox(1)"}),
 			Entry("missing authority", []string{"cursor:///oauth/callback"}),
+			Entry("empty trailing port in authority", []string{"myapp://oauth:/cb"}),
+			Entry("port zero in authority", []string{"myapp://oauth:0/cb"}),
+			Entry("port above 65535 in authority", []string{"myapp://oauth:65536/cb"}),
+			Entry("non-IPv6 bracketed authority", []string{"myapp://[oauth]/cb"}),
 			Entry("contains userinfo", []string{"cursor://user@anysphere.cursor-mcp/oauth/callback"}),
 			Entry("contains query", []string{"cursor://anysphere.cursor-mcp/oauth/callback?a=1"}),
+			Entry("contains bare query mark", []string{"cursor://anysphere.cursor-mcp/oauth/callback?"}),
 			Entry("contains fragment", []string{"cursor://anysphere.cursor-mcp/oauth/callback#frag"}),
+			Entry("contains bare fragment", []string{"cursor://anysphere.cursor-mcp/oauth/callback#"}),
 			Entry("contains backslash", []string{"vscode://publisher.extension/a\\b"}),
 			Entry("contains dot-dot segment", []string{"cursor://anysphere.cursor-mcp/../callback"}),
 		)
+
+		It("reports invalid entries while keeping valid ones (fail-closed)", func() {
+			p, errs := oauth.NewDCRRedirectURIPolicy(
+				[]string{"*.com", "www.cursor.com"},
+				[]string{"javascript://alert(1)", "cursor://anysphere.cursor-mcp/"},
+			)
+			assert.Len(GinkgoT(), errs, 2)
+			assert.NoError(GinkgoT(), p.Validate("https://www.cursor.com/agents/mcp/oauth/callback"))
+			assert.NoError(GinkgoT(), p.Validate("cursor://anysphere.cursor-mcp/oauth/callback"))
+			assert.Error(GinkgoT(), p.Validate("https://evil.test/callback"))
+			assert.Error(GinkgoT(), p.Validate("javascript://alert(1)"))
+		})
 	})
 
 	Describe("DCRRedirectURIPolicy.Validate", func() {
@@ -120,27 +144,19 @@ var _ = Describe("Redirect", func() {
 			assert.NoError(GinkgoT(), p.Validate("https://127.0.0.1:8443/callback"))
 			assert.NoError(GinkgoT(), p.Validate("https://[::1]:8443/callback"))
 
+			assert.Error(GinkgoT(), p.Validate("http://[localhost]/callback"))
+			assert.Error(GinkgoT(), p.Validate("http://[127.0.0.1]:8080/callback"))
 			assert.Error(GinkgoT(), p.Validate("https://example.com/callback"))
 			assert.Error(GinkgoT(), p.Validate("http://example.com/callback"))
 			assert.Error(GinkgoT(), p.Validate("cursor://anysphere.cursor-mcp/oauth/callback"))
-		})
-
-		It("NewDCRRedirectURIPolicy ignores invalid entries while keeping valid ones", func() {
-			p := oauth.NewDCRRedirectURIPolicy(
-				[]string{"*.com", "www.cursor.com"},
-				[]string{"javascript://alert(1)", "cursor://anysphere.cursor-mcp/"},
-			)
-			assert.NoError(GinkgoT(), p.Validate("https://www.cursor.com/agents/mcp/oauth/callback"))
-			assert.NoError(GinkgoT(), p.Validate("cursor://anysphere.cursor-mcp/oauth/callback"))
-			assert.Error(GinkgoT(), p.Validate("https://evil.test/callback"))
-			assert.Error(GinkgoT(), p.Validate("javascript://alert(1)"))
 		})
 
 		Context("with configured allowlists", func() {
 			var policy *oauth.DCRRedirectURIPolicy
 
 			BeforeEach(func() {
-				policy = oauth.NewDCRRedirectURIPolicy(
+				var errs []error
+				policy, errs = oauth.NewDCRRedirectURIPolicy(
 					[]string{
 						"*.example.com",
 						"antigravity.google",
@@ -154,6 +170,7 @@ var _ = Describe("Redirect", func() {
 						"myapp://oauth",
 					},
 				)
+				assert.Empty(GinkgoT(), errs)
 			})
 
 			DescribeTable("cases",
@@ -206,8 +223,11 @@ var _ = Describe("Redirect", func() {
 				Entry("exact custom scheme rejects sibling path", "cursor://anysphere.cursor-mcp/oauth/callback-evil", false),
 				Entry("exact custom scheme rejects sub-path", "cursor://anysphere.cursor-mcp/oauth/callback/extra", false),
 				Entry("exact custom scheme rejects encoded slash", "cursor://anysphere.cursor-mcp/oauth%2fcallback", false),
+				Entry("exact custom scheme rejects query", "cursor://anysphere.cursor-mcp/oauth/callback?evil=1", false),
+				Entry("exact custom scheme rejects bare query mark", "cursor://anysphere.cursor-mcp/oauth/callback?", false),
 				Entry("root prefix custom scheme allows dynamic path", "vscode://publisher.extension/mcp/server-a/oauth/callback", true),
 				Entry("sub-directory prefix custom scheme allows child path", "vscode://scoped.extension/oauth/callback", true),
+				Entry("sub-directory prefix custom scheme rejects query", "vscode://scoped.extension/oauth/callback?a=1", false),
 				Entry("sub-directory prefix custom scheme rejects sibling prefix", "vscode://scoped.extension/oauth-evil/callback", false),
 				Entry("sub-directory prefix custom scheme rejects encoded slash", "vscode://scoped.extension/oauth%2fcallback", false),
 				Entry("authority-only custom scheme allows any path", "myapp://oauth/custom/callback", true),
@@ -223,6 +243,12 @@ var _ = Describe("Redirect", func() {
 				Entry("no scheme", "example.com/callback", false),
 				Entry("http no host", "http:///callback", false),
 				Entry("https no host", "https:///callback", false),
+				Entry("bracketed localhost on http", "http://[localhost]/callback", false),
+				Entry("bracketed IPv4 loopback on http", "http://[127.0.0.1]:8080/callback", false),
+				Entry("bracketed allowlisted domain on https", "https://[www.cursor.com]/callback", false),
+				Entry("bracketed wildcard domain on https", "https://[app.example.com]/callback", false),
+				Entry("bracketed IPv6 with zone ID on http", "http://[::1%25lo0]:8080/callback", false),
+				Entry("bracketed IPv4-mapped IPv6 on https", "https://[::ffff:127.0.0.1]/callback", false),
 				Entry("file scheme", "file:///etc/passwd", false),
 				Entry("data scheme", "data:text/html,<h1>hi</h1>", false),
 				Entry("javascript scheme", "javascript:alert(1)", false),

@@ -19,6 +19,7 @@
 package oauth_test
 
 import (
+	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
@@ -36,9 +37,14 @@ func FuzzDCRRedirectURIPolicyValidate(f *testing.F) {
 		"http://127.0.0.1:8080/callback",
 		"http://localhost/callback",
 		"http://[::1]:9000/cb",
+		"http://[localhost]/callback",
+		"http://[127.0.0.1]:8080/callback",
+		"http://[::1%25lo0]:8080/callback",
 		"https://app.example.com/oauth/callback",
+		"https://[app.example.com]/oauth/callback",
 		"https://www.cursor.com/agents/mcp/oauth/callback",
 		"cursor://anysphere.cursor-mcp/oauth/callback",
+		"cursor://anysphere.cursor-mcp/oauth/callback?evil=1",
 		"vscode://publisher.extension/oauth/callback",
 		"https://*.example.com/callback",
 		"https://..example.com/callback",
@@ -57,13 +63,16 @@ func FuzzDCRRedirectURIPolicyValidate(f *testing.F) {
 		f.Add(s)
 	}
 
-	policy := oauth.NewDCRRedirectURIPolicy(
+	policy, errs := oauth.NewDCRRedirectURIPolicy(
 		[]string{"*.example.com", "www.cursor.com"},
 		[]string{
 			"cursor://anysphere.cursor-mcp/oauth/callback",
 			"vscode://publisher.extension/oauth/",
 		},
 	)
+	if len(errs) != 0 {
+		f.Fatalf("unexpected policy compilation errors: %v", errs)
+	}
 	forbidden := []string{"file", "data", "javascript", "vbscript", "ftp"}
 
 	f.Fuzz(func(t *testing.T, raw string) {
@@ -84,6 +93,12 @@ func FuzzDCRRedirectURIPolicyValidate(f *testing.F) {
 		}
 		if parsed.User != nil || parsed.Fragment != "" {
 			t.Fatalf("accepted URI with userinfo or fragment: %q", raw)
+		}
+		if strings.HasPrefix(parsed.Host, "[") {
+			addr, parseErr := netip.ParseAddr(parsed.Hostname())
+			if parseErr != nil || !addr.Is6() || addr.Is4In6() || addr.Zone() != "" {
+				t.Fatalf("accepted non-IPv6 bracketed host in %q", raw)
+			}
 		}
 		if strings.Contains(parsed.Path, "\\") || slices.Contains(strings.Split(parsed.Path, "/"), "..") {
 			t.Fatalf("accepted URI with path traversal characters: %q", raw)
@@ -107,6 +122,9 @@ func FuzzDCRRedirectURIPolicyValidate(f *testing.F) {
 				t.Fatalf("accepted unlisted https host %q in %q", host, raw)
 			}
 		default:
+			if parsed.RawQuery != "" || parsed.ForceQuery {
+				t.Fatalf("accepted custom scheme URI with query: %q", raw)
+			}
 			host := strings.ToLower(parsed.Host)
 			escapedPath := parsed.EscapedPath()
 			okCursor := scheme == "cursor" && host == "anysphere.cursor-mcp" && escapedPath == "/oauth/callback"

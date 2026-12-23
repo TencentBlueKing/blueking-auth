@@ -23,9 +23,11 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
 
 	"bkauth/pkg/config"
 	"bkauth/pkg/errorx"
+	"bkauth/pkg/logging"
 	"bkauth/pkg/oauth"
 	"bkauth/pkg/service"
 	"bkauth/pkg/service/types"
@@ -91,12 +93,20 @@ type ClientRegistrationResponse struct {
 	ClientIDIssuedAt        int64    `json:"client_id_issued_at"`
 }
 
-// NewRegisterHandler creates a handler for Dynamic Client Registration
+// NewRegisterHandler creates a handler for Dynamic Client Registration.
+// Invalid redirect_uri allowlist entries are dropped (fail-closed) and logged
+// once at route registration rather than aborting startup for the whole service.
 func NewRegisterHandler(cfg *config.Config) gin.HandlerFunc {
-	redirectPolicy := oauth.NewDCRRedirectURIPolicy(
+	redirectPolicy, invalidEntries := oauth.NewDCRRedirectURIPolicy(
 		cfg.OAuth.DCRAllowedRedirectHTTPSHosts,
 		cfg.OAuth.DCRAllowedRedirectCustomSchemes,
 	)
+	for _, err := range invalidEntries {
+		logging.GetSystemLogger().Error(
+			"invalid DCR redirect_uri allowlist entry was ignored (fail-closed)",
+			zap.Error(err),
+		)
+	}
 
 	return func(c *gin.Context) {
 		if !cfg.OAuth.DCREnabled {

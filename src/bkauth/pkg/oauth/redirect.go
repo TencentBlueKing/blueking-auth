@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strconv"
@@ -164,48 +165,33 @@ func MatchRegisteredRedirectURI(registeredURIs []string, requestURI string) bool
 	return false
 }
 
-// ValidateDCRRedirectURIAllowlist validates every entry in the DCR redirect URI
-// allowlists for fail-fast config loading.
-func ValidateDCRRedirectURIAllowlist(
-	allowedHTTPSHosts []string,
-	allowedCustomSchemePrefixes []string,
-) error {
-	for i, raw := range allowedHTTPSHosts {
-		if _, _, err := parseHTTPSHostRule(raw); err != nil {
-			return fmt.Errorf("allowedHTTPSHosts[%d] %q: %w", i, raw, err)
-		}
-	}
-	for i, raw := range allowedCustomSchemePrefixes {
-		if _, err := parseCustomSchemeRule(raw); err != nil {
-			return fmt.Errorf("allowedCustomSchemePrefixes[%d] %q: %w", i, raw, err)
-		}
-	}
-	return nil
-}
-
 // NewDCRRedirectURIPolicy compiles the configured DCR redirect URI allowlists.
-// Invalid entries are silently dropped (fail-closed); call
-// ValidateDCRRedirectURIAllowlist at config load time to surface typos early.
+// Valid entries are compiled into the returned policy; invalid entries are
+// dropped (fail-closed) and reported in the returned error slice so callers
+// can log them at startup without aborting the entire service.
 //
 // allowedHTTPSHosts accepts exact hostnames ("www.cursor.com") and dot-bounded
 // subdomain wildcards with at least two domain labels ("*.example.com").
 //
-// allowedCustomSchemePrefixes accepts custom-scheme URIs with an explicit
-// authority ("cursor://anysphere.cursor-mcp/oauth/callback" for exact path
-// match, or "vscode://publisher.extension/" / "vscode://publisher.extension"
-// for path-prefix match under that authority).
+// allowedCustomSchemes accepts custom-scheme URIs with an explicit authority
+// ("cursor://anysphere.cursor-mcp/oauth/callback" for exact path match, or
+// "vscode://publisher.extension/" / "vscode://publisher.extension" for
+// path-prefix match under that authority). Custom-scheme redirect URIs must
+// not carry query parameters.
 func NewDCRRedirectURIPolicy(
 	allowedHTTPSHosts []string,
-	allowedCustomSchemePrefixes []string,
-) *DCRRedirectURIPolicy {
+	allowedCustomSchemes []string,
+) (*DCRRedirectURIPolicy, []error) {
 	policy := &DCRRedirectURIPolicy{
 		exactHTTPSHosts: make(map[string]struct{}, len(allowedHTTPSHosts)),
 	}
+	var errs []error
 
 	seenSuffix := make(map[string]struct{})
-	for _, raw := range allowedHTTPSHosts {
+	for i, raw := range allowedHTTPSHosts {
 		host, isWildcard, err := parseHTTPSHostRule(raw)
 		if err != nil {
+			errs = append(errs, fmt.Errorf("dcrAllowedRedirectHTTPSHosts[%d] %q: %w", i, raw, err))
 			continue
 		}
 		if isWildcard {
@@ -219,15 +205,16 @@ func NewDCRRedirectURIPolicy(
 		policy.exactHTTPSHosts[host] = struct{}{}
 	}
 
-	for _, raw := range allowedCustomSchemePrefixes {
+	for i, raw := range allowedCustomSchemes {
 		rule, err := parseCustomSchemeRule(raw)
 		if err != nil {
+			errs = append(errs, fmt.Errorf("dcrAllowedRedirectCustomSchemes[%d] %q: %w", i, raw, err))
 			continue
 		}
 		policy.customSchemeRules = append(policy.customSchemeRules, rule)
 	}
 
-	return policy
+	return policy, errs
 }
 
 // parseHTTPSHostRule parses one HTTPS host allowlist entry into a normalized
@@ -339,49 +326,85 @@ func isAllDigits(s string) bool {
 	return true
 }
 
+// parseBaseRedirectURI parses raw and enforces scheme-independent URI safety
+// invariants shared by custom-scheme rule parsing and runtime DCR validation:
+// non-empty, no whitespace, valid scheme, not a forbidden executable scheme,
+// no fragment (including bare trailing "#"), no userinfo, and no "\" or ".."
+// path traversal segments.
+func parseBaseRedirectURI(raw string) (*url.URL, string, error) {
+	if raw == "" {
+		return nil, "", errors.New("cannot be empty")
+	}
+	// Go's url.Parse accepts unencoded spaces in paths (e.g. trailing space),
+	// which violates RFC 3986 and causes subtle mismatch bugs.
+	if strings.ContainsAny(raw, " \t\r\n") {
+		return nil, "", errors.New("must not contain whitespace")
+	}
+
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Scheme == "" {
+		return nil, "", errors.New("is not a valid URL")
+	}
+
+	scheme := strings.ToLower(parsed.Scheme)
+	if slices.Contains(forbiddenSchemes, scheme) {
+		return nil, "", fmt.Errorf("scheme '%s' is not allowed", parsed.Scheme)
+	}
+
+	// RFC 6749 §3.1.2: redirect URI MUST NOT include a fragment component.
+	// Check raw for "#" as well because url.Parse leaves Fragment empty on a
+	// trailing bare "#" (e.g. "http://localhost/callback#").
+	if parsed.Fragment != "" || strings.Contains(raw, "#") {
+		return nil, "", errors.New("must not contain a fragment (#)")
+	}
+	// Reject userinfo to prevent authority confusion (e.g. "https://trusted.example.com@evil.test/cb").
+	if parsed.User != nil {
+		return nil, "", errors.New("must not contain userinfo")
+	}
+	// Check the percent-decoded Path so both literal and encoded forms ("\\",
+	// "%5c", "..", "%2e%2e", "..%2f") are caught. Backslashes are rejected
+	// because Windows and Electron protocol handlers often normalize "\" to "/".
+	if strings.Contains(parsed.Path, "\\") {
+		return nil, "", errors.New("path must not contain backslashes")
+	}
+	if hasDotDotSegment(parsed.Path) {
+		return nil, "", errors.New("path must not contain '..' segments")
+	}
+
+	return parsed, scheme, nil
+}
+
 // parseCustomSchemeRule parses one custom-scheme allowlist entry.
 //
-// Only hierarchical "scheme://authority[/path]" URIs are accepted; opaque URIs
-// (e.g. "urn:...") and authority-less URIs (e.g. "cursor:///...") are rejected
-// because an explicit authority is needed to scope trust to one desktop app or
-// extension handler. http, https, and forbiddenSchemes are rejected so custom
-// scheme rules cannot bypass the HTTPS host policy.
+// Only hierarchical "scheme://authority[/path]" URIs without query or fragment
+// are accepted; opaque URIs (e.g. "urn:...") and authority-less URIs (e.g.
+// "cursor:///...") are rejected because an explicit authority is needed to
+// scope trust to one desktop app or extension handler. http, https, and
+// forbiddenSchemes are rejected so custom-scheme rules cannot bypass the HTTPS
+// host policy.
 func parseCustomSchemeRule(raw string) (customSchemeRule, error) {
 	if raw == "" || strings.TrimSpace(raw) != raw {
 		return customSchemeRule{}, errors.New("must be non-empty without surrounding whitespace")
-	}
-	if strings.ContainsAny(raw, " \t\r\n") {
-		return customSchemeRule{}, errors.New("must not contain whitespace")
-	}
-	if strings.ContainsAny(raw, "?#") {
-		return customSchemeRule{}, errors.New("must not contain query or fragment")
 	}
 	if !strings.Contains(raw, "://") {
 		return customSchemeRule{}, errors.New("must use 'scheme://authority[/path]' form")
 	}
 
-	parsed, err := url.Parse(raw)
-	if err != nil || parsed.Scheme == "" {
-		return customSchemeRule{}, errors.New("not a valid URI")
+	parsed, scheme, err := parseBaseRedirectURI(raw)
+	if err != nil {
+		return customSchemeRule{}, err
 	}
-
-	scheme := strings.ToLower(parsed.Scheme)
-	if scheme == "http" || scheme == "https" || slices.Contains(forbiddenSchemes, scheme) {
+	if parsed.RawQuery != "" || parsed.ForceQuery {
+		return customSchemeRule{}, errors.New("must not contain query")
+	}
+	if scheme == "http" || scheme == "https" {
 		return customSchemeRule{}, fmt.Errorf("scheme '%s' is not allowed as a custom scheme rule", scheme)
-	}
-	if parsed.User != nil {
-		return customSchemeRule{}, errors.New("must not contain userinfo")
 	}
 	if parsed.Host == "" {
 		return customSchemeRule{}, errors.New("must include an explicit authority (host)")
 	}
-	// Check decoded Path so both literal and percent-encoded traversal forms
-	// (e.g. "..", "%2e%2e", "\\", "%5c") are rejected.
-	if strings.Contains(parsed.Path, "\\") {
-		return customSchemeRule{}, errors.New("path must not contain backslashes")
-	}
-	if hasDotDotSegment(parsed.Path) {
-		return customSchemeRule{}, errors.New("path must not contain '..' segments")
+	if err := validateHostPort(parsed.Host); err != nil {
+		return customSchemeRule{}, fmt.Errorf("invalid authority (%w)", err)
 	}
 
 	// Store the escaped path so prefix/exact matching compares literal "/"
@@ -407,49 +430,15 @@ func hasDotDotSegment(p string) bool {
 //  1. Scheme-independent format and safety invariants (length, no whitespace,
 //     no forbidden schemes, no fragment, no userinfo, no path traversal).
 //  2. Scheme-specific allowlist policy (loopback, HTTPS host allowlist, or
-//     custom-scheme allowlist).
+//     custom-scheme allowlist without query parameters).
 func (p *DCRRedirectURIPolicy) Validate(raw string) error {
 	// --- Stage 1: format and safety invariants ---
-	if raw == "" {
-		return errors.New("redirect_uri cannot be empty")
-	}
 	if len(raw) > MaxDCRRedirectURILength {
 		return fmt.Errorf("redirect_uri exceeds maximum length of %d characters", MaxDCRRedirectURILength)
 	}
-	// Go's url.Parse accepts unencoded spaces in paths (e.g. trailing space),
-	// which violates RFC 3986 and causes subtle mismatch bugs.
-	if strings.ContainsAny(raw, " \t\r\n") {
-		return fmt.Errorf("redirect_uri must not contain whitespace: %s", raw)
-	}
-
-	parsed, err := url.Parse(raw)
-	if err != nil || parsed.Scheme == "" {
-		return fmt.Errorf("redirect_uri is not a valid URL: %s", raw)
-	}
-
-	scheme := strings.ToLower(parsed.Scheme)
-	if slices.Contains(forbiddenSchemes, scheme) {
-		return fmt.Errorf("redirect_uri scheme '%s' is not allowed: %s", parsed.Scheme, raw)
-	}
-
-	// RFC 6749 §3.1.2: redirect URI MUST NOT include a fragment component.
-	// Check raw for "#" as well because url.Parse leaves Fragment empty on a
-	// trailing bare "#" (e.g. "http://localhost/callback#").
-	if parsed.Fragment != "" || strings.Contains(raw, "#") {
-		return fmt.Errorf("redirect_uri must not contain a fragment (#): %s", raw)
-	}
-	// Reject userinfo to prevent authority confusion (e.g. "https://trusted.example.com@evil.test/cb").
-	if parsed.User != nil {
-		return fmt.Errorf("redirect_uri must not contain userinfo: %s", raw)
-	}
-	// Check the percent-decoded Path so both literal and encoded forms ("\\",
-	// "%5c", "..", "%2e%2e", "..%2f") are caught. Backslashes are rejected
-	// because Windows and Electron protocol handlers often normalize "\" to "/".
-	if strings.Contains(parsed.Path, "\\") {
-		return fmt.Errorf("redirect_uri path must not contain backslashes: %s", raw)
-	}
-	if hasDotDotSegment(parsed.Path) {
-		return fmt.Errorf("redirect_uri path must not contain '..' segments: %s", raw)
+	parsed, scheme, err := parseBaseRedirectURI(raw)
+	if err != nil {
+		return fmt.Errorf("redirect_uri %w: %s", err, raw)
 	}
 
 	// --- Stage 2: scheme-specific allowlist policy ---
@@ -459,8 +448,8 @@ func (p *DCRRedirectURIPolicy) Validate(raw string) error {
 		if parsed.Host == "" {
 			return fmt.Errorf("redirect_uri with scheme http must have a host: %s", raw)
 		}
-		if err := validateOptionalPort(parsed.Host); err != nil {
-			return fmt.Errorf("redirect_uri has invalid port (%w): %s", err, raw)
+		if err := validateHostPort(parsed.Host); err != nil {
+			return fmt.Errorf("redirect_uri has invalid authority (%w): %s", err, raw)
 		}
 		if !IsLoopbackHost(parsed.Hostname()) {
 			return fmt.Errorf("redirect_uri with http scheme is only allowed for loopback hosts: %s", raw)
@@ -471,8 +460,8 @@ func (p *DCRRedirectURIPolicy) Validate(raw string) error {
 		if parsed.Host == "" {
 			return fmt.Errorf("redirect_uri with scheme https must have a host: %s", raw)
 		}
-		if err := validateOptionalPort(parsed.Host); err != nil {
-			return fmt.Errorf("redirect_uri has invalid port (%w): %s", err, raw)
+		if err := validateHostPort(parsed.Host); err != nil {
+			return fmt.Errorf("redirect_uri has invalid authority (%w): %s", err, raw)
 		}
 		host := strings.ToLower(parsed.Hostname())
 		if IsLoopbackHost(host) {
@@ -484,10 +473,17 @@ func (p *DCRRedirectURIPolicy) Validate(raw string) error {
 		return fmt.Errorf("redirect_uri host '%s' is not allowed for dynamic registration", host)
 
 	default:
-		// Custom schemes require an explicit authority and an allowlist match.
-		// Match against EscapedPath so "%2f" cannot mimic a "/" path boundary.
+		// Custom schemes require an explicit authority, no query parameters
+		// (prevents parameter injection into desktop protocol handlers), and an
+		// allowlist match against EscapedPath so "%2f" cannot mimic "/".
 		if parsed.Host == "" {
 			return fmt.Errorf("redirect_uri with custom scheme '%s' must include an authority: %s", parsed.Scheme, raw)
+		}
+		if err := validateHostPort(parsed.Host); err != nil {
+			return fmt.Errorf("redirect_uri has invalid authority (%w): %s", err, raw)
+		}
+		if parsed.RawQuery != "" || parsed.ForceQuery {
+			return fmt.Errorf("redirect_uri with custom scheme '%s' must not contain a query: %s", parsed.Scheme, raw)
 		}
 		host := strings.ToLower(parsed.Host)
 		if p.isCustomSchemeAllowed(scheme, host, parsed.EscapedPath()) {
@@ -500,16 +496,52 @@ func (p *DCRRedirectURIPolicy) Validate(raw string) error {
 	}
 }
 
-// validateOptionalPort rejects a bare trailing colon (e.g. "127.0.0.1:") or a
-// port outside 1..65535. Go's url.Parse only checks that port is digits.
-func validateOptionalPort(host string) error {
-	if strings.HasSuffix(host, ":") {
-		return errors.New("port cannot be empty")
+// validateHostPort validates the authority host[:port] component.
+//
+// Go's url.Parse accepts bracketed non-IPv6 hosts (e.g. "[localhost]",
+// "[127.0.0.1]", "[app.example.com]"), bare trailing colons ("127.0.0.1:"),
+// and out-of-range numeric ports (":0", ":99999"). This check enforces:
+//   - Bracketed hosts must contain a pure IPv6 literal without a zone ID,
+//     optionally followed by ":<1..65535>".
+//   - Unbracketed hosts must not contain brackets, and any ":<port>" suffix
+//     must parse cleanly with a port in 1..65535.
+func validateHostPort(rawHost string) error {
+	if strings.HasPrefix(rawHost, "[") {
+		end := strings.Index(rawHost, "]")
+		if end < 0 {
+			return errors.New("missing closing ']' in bracketed host")
+		}
+		inner := rawHost[1:end]
+		addr, err := netip.ParseAddr(inner)
+		if err != nil || !addr.Is6() || addr.Is4In6() || addr.Zone() != "" {
+			return fmt.Errorf("bracketed host %q must be a valid IPv6 literal", inner)
+		}
+		rest := rawHost[end+1:]
+		if rest == "" {
+			return nil
+		}
+		if !strings.HasPrefix(rest, ":") {
+			return fmt.Errorf("unexpected trailing characters after ']': %q", rest)
+		}
+		return validatePortString(rest[1:])
 	}
-	_, portStr, err := net.SplitHostPort(host)
-	if err != nil {
-		// No port component present; url.Parse already validated host syntax.
+
+	if strings.ContainsAny(rawHost, "[]") {
+		return errors.New("unexpected bracket in host")
+	}
+	if !strings.Contains(rawHost, ":") {
 		return nil
+	}
+	_, portStr, err := net.SplitHostPort(rawHost)
+	if err != nil {
+		return errors.New("malformed host:port")
+	}
+	return validatePortString(portStr)
+}
+
+func validatePortString(portStr string) error {
+	if portStr == "" {
+		return errors.New("port cannot be empty")
 	}
 	port, err := strconv.Atoi(portStr)
 	if err != nil || port < 1 || port > maxPortNumber {

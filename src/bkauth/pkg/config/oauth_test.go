@@ -479,20 +479,4 @@ oauth:
 			cfg.OAuth.DCRAllowedRedirectCustomSchemes,
 		)
 	})
-
-	It("fails fast when an invalid allowlist entry is configured", func() {
-		path := filepath.Join(GinkgoT().TempDir(), "config.yaml")
-		content := `
-databases:
-  - {id: bkauth, host: db.example.com, name: bkauth}
-oauth:
-  dcrAllowedRedirectHTTPSHosts:
-    - "*.com"
-`
-		assert.NoError(GinkgoT(), os.WriteFile(path, []byte(content), 0o600))
-
-		_, err := LoadFile(path)
-		assert.Error(GinkgoT(), err)
-		assert.Contains(GinkgoT(), err.Error(), "oauth.dcrRedirectURI")
-	})
 })
