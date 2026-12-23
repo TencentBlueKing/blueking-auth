@@ -23,9 +23,11 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
 
 	"bkauth/pkg/config"
 	"bkauth/pkg/errorx"
+	"bkauth/pkg/logging"
 	"bkauth/pkg/oauth"
 	"bkauth/pkg/service"
 	"bkauth/pkg/service/types"
@@ -42,7 +44,7 @@ type ClientRegistrationRequest struct {
 
 // Validate performs business-level validation beyond struct tags
 // and normalizes fields in place (trim, dedup).
-func (r *ClientRegistrationRequest) Validate() error {
+func (r *ClientRegistrationRequest) Validate(redirectPolicy *oauth.DCRRedirectURIPolicy) error {
 	r.ClientName = strings.TrimSpace(r.ClientName)
 	if r.ClientName == "" {
 		return oauth.NewInvalidRequestError("client_name cannot be blank")
@@ -65,12 +67,17 @@ func (r *ClientRegistrationRequest) Validate() error {
 		}
 	}
 
+	r.RedirectURIs = util.Deduplicate(r.RedirectURIs)
+	if len(r.RedirectURIs) > oauth.MaxDCRRedirectURICount {
+		return oauth.NewInvalidRedirectURIError(
+			"too many redirect_uris: exceeds maximum allowed count",
+		)
+	}
 	for _, uri := range r.RedirectURIs {
-		if err := oauth.ValidateRedirectURI(uri); err != nil {
+		if err := redirectPolicy.Validate(uri); err != nil {
 			return oauth.NewInvalidRedirectURIError(err.Error())
 		}
 	}
-	r.RedirectURIs = util.Deduplicate(r.RedirectURIs)
 
 	return nil
 }
@@ -86,8 +93,21 @@ type ClientRegistrationResponse struct {
 	ClientIDIssuedAt        int64    `json:"client_id_issued_at"`
 }
 
-// NewRegisterHandler creates a handler for Dynamic Client Registration
+// NewRegisterHandler creates a handler for Dynamic Client Registration.
+// Invalid redirect_uri allowlist entries are dropped (fail-closed) and logged
+// once at route registration rather than aborting startup for the whole service.
 func NewRegisterHandler(cfg *config.Config) gin.HandlerFunc {
+	redirectPolicy, invalidEntries := oauth.NewDCRRedirectURIPolicy(
+		cfg.OAuth.DCRAllowedRedirectHTTPSHosts,
+		cfg.OAuth.DCRAllowedRedirectCustomSchemes,
+	)
+	for _, err := range invalidEntries {
+		logging.GetSystemLogger().Error(
+			"invalid DCR redirect_uri allowlist entry was ignored (fail-closed)",
+			zap.Error(err),
+		)
+	}
+
 	return func(c *gin.Context) {
 		if !cfg.OAuth.DCREnabled {
 			c.JSON(http.StatusForbidden, oauth.NewInvalidRequestError("Dynamic Client Registration is disabled"))
@@ -100,7 +120,7 @@ func NewRegisterHandler(cfg *config.Config) gin.HandlerFunc {
 			return
 		}
 
-		if err := req.Validate(); err != nil {
+		if err := req.Validate(redirectPolicy); err != nil {
 			if oauthErr, ok := oauth.AsOAuthError(err); ok {
 				c.JSON(http.StatusBadRequest, oauthErr)
 				return

@@ -437,3 +437,46 @@ oauth:
 		assert.Equal(GinkgoT(), 4096, adapter.MaxJWTLength)
 	})
 })
+
+var _ = Describe("DCR redirect_uri allowlist config loading", func() {
+	It("leaves allowlists empty when omitted", func() {
+		path := filepath.Join(GinkgoT().TempDir(), "config.yaml")
+		content := `
+databases:
+  - {id: bkauth, host: db.example.com, name: bkauth}
+oauth:
+  dcrEnabled: true
+`
+		assert.NoError(GinkgoT(), os.WriteFile(path, []byte(content), 0o600))
+
+		cfg, err := LoadFile(path)
+		assert.NoError(GinkgoT(), err)
+		assert.Empty(GinkgoT(), cfg.OAuth.DCRAllowedRedirectHTTPSHosts)
+		assert.Empty(GinkgoT(), cfg.OAuth.DCRAllowedRedirectCustomSchemes)
+	})
+
+	It("loads configured HTTPS hosts and custom scheme prefixes from yaml", func() {
+		path := filepath.Join(GinkgoT().TempDir(), "config.yaml")
+		content := `
+databases:
+  - {id: bkauth, host: db.example.com, name: bkauth}
+oauth:
+  dcrEnabled: true
+  dcrAllowedRedirectHTTPSHosts:
+    - "*.example.com"
+    - "www.cursor.com"
+  dcrAllowedRedirectCustomSchemes:
+    - "cursor://anysphere.cursor-mcp/"
+    - "vscode://publisher.extension/"
+`
+		assert.NoError(GinkgoT(), os.WriteFile(path, []byte(content), 0o600))
+
+		cfg, err := LoadFile(path)
+		assert.NoError(GinkgoT(), err)
+		assert.Equal(GinkgoT(), []string{"*.example.com", "www.cursor.com"}, cfg.OAuth.DCRAllowedRedirectHTTPSHosts)
+		assert.Equal(GinkgoT(),
+			[]string{"cursor://anysphere.cursor-mcp/", "vscode://publisher.extension/"},
+			cfg.OAuth.DCRAllowedRedirectCustomSchemes,
+		)
+	})
+})

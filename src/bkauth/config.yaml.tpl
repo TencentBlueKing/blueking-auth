@@ -51,6 +51,16 @@ bkLoginTokenName: "bk_token"
 oauth:
   defaultRealmName: "blueking"
   dcrEnabled: false
+  # Optional DCR redirect_uri allowlists. When empty, only loopback URIs
+  # (http/https on 127.0.0.1, localhost, [::1]) are accepted; configure these
+  # allowlists before upgrading if web-hosted HTTPS or desktop custom-scheme
+  # MCP clients rely on DCR. Invalid entries are logged at startup and ignored
+  # (fail-closed).
+  # dcrAllowedRedirectHTTPSHosts:
+  #   - "*.example.com"
+  #   - "www.cursor.com"
+  # dcrAllowedRedirectCustomSchemes:
+  #   - "cursor://anysphere.cursor-mcp/"
   accessTokenTTL: 7200
   refreshTokenTTL: 2592000
   introspectAllowedAppCodes:
