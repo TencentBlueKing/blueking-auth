@@ -86,11 +86,6 @@ const (
 )
 
 type bluekingRealm struct {
-	// mcpServerClient serves the consent page over the open API, which still
-	// works on gateway deployments that predate the v2 inner APIs. The two
-	// clients converge once the open API is retired.
-	mcpServerClient bkapigateway.MCPServerClient
-
 	// The v2 inner clients are bound to a tenant at construction, and the tenant
 	// arrives per request, so the realm -- registered once at startup -- holds
 	// their constructors instead of instances. Both carry nothing but that
@@ -102,7 +97,6 @@ type bluekingRealm struct {
 // New creates the blueking Realm implementation.
 func New() oauth.Realm {
 	return &bluekingRealm{
-		mcpServerClient: bkapigateway.NewMCPServerClient(),
 		newLookupClient: bkapigateway.NewLookupClient,
 		newSearchClient: bkapigateway.NewSearchClient,
 	}
@@ -197,7 +191,11 @@ func (r *bluekingRealm) ExtractAudiences(_ context.Context, resources []string) 
 	return audiences, nil
 }
 
-func (r *bluekingRealm) ResolveResourceDisplay(ctx context.Context, resources []string) (any, error) {
+func (r *bluekingRealm) ResolveResourceDisplay(
+	ctx context.Context,
+	tenantID string,
+	resources []string,
+) (any, error) {
 	if len(resources) == 0 {
 		return nil, fmt.Errorf("empty resource list")
 	}
@@ -233,7 +231,7 @@ func (r *bluekingRealm) ResolveResourceDisplay(ctx context.Context, resources []
 				gwMap[name] = gs
 				gwOrder = append(gwOrder, name)
 			}
-			if apiName == "*" {
+			if apiName == wildcard {
 				gs.allAPIs = true
 			} else if !gs.seen[apiName] {
 				gs.seen[apiName] = true
@@ -243,7 +241,7 @@ func (r *bluekingRealm) ResolveResourceDisplay(ctx context.Context, resources []
 	}
 
 	// Batch-fetch MCP display titles; fall back to name on failure.
-	mcpTitles := r.fetchMCPTitles(ctx, mcpNames)
+	mcpTitles := r.fetchMCPTitles(ctx, tenantID, mcpNames)
 
 	var groups []ResourceGroup
 
@@ -251,7 +249,7 @@ func (r *bluekingRealm) ResolveResourceDisplay(ctx context.Context, resources []
 		mcpItems := make([]ResourceItem, 0, len(mcpNames))
 		for _, name := range mcpNames {
 			displayName := name
-			if title, ok := mcpTitles[name]; ok {
+			if title := mcpTitles[name]; title != "" {
 				displayName = title
 			}
 			mcpItems = append(mcpItems, ResourceItem{Name: name, DisplayName: displayName})
@@ -269,7 +267,7 @@ func (r *bluekingRealm) ResolveResourceDisplay(ctx context.Context, resources []
 			gs := gwMap[gwName]
 			ri := ResourceItem{Name: gwName, DisplayName: gwName}
 			if gs.allAPIs {
-				ri.Items = []ResourceItem{{Name: "*", DisplayName: "所有 API"}}
+				ri.Items = []ResourceItem{{Name: wildcard, DisplayName: displayAllAPIs}}
 			} else {
 				ri.Items = gs.apis
 			}
@@ -285,18 +283,38 @@ func (r *bluekingRealm) ResolveResourceDisplay(ctx context.Context, resources []
 	return groups, nil
 }
 
-func (r *bluekingRealm) fetchMCPTitles(ctx context.Context, names []string) map[string]string {
-	if len(names) == 0 || r.mcpServerClient == nil {
+func (r *bluekingRealm) fetchMCPTitles(ctx context.Context, tenantID string, names []string) map[string]string {
+	if len(names) == 0 || r.newLookupClient == nil {
 		return nil
 	}
 
-	titles, err := r.mcpServerClient.BatchQueryTitles(ctx, names)
+	// Wildcards are not concrete server names; sending "*" to upstream would
+	// waste a round trip or cause a validation error for the whole batch.
+	queryNames := make([]string, 0, len(names))
+	for _, name := range names {
+		if name != wildcard {
+			queryNames = append(queryNames, name)
+		}
+	}
+	if len(queryNames) == 0 {
+		return nil
+	}
+
+	servers, err := r.newLookupClient(tenantID).LookupMCPServer(ctx, queryNames)
 	if err != nil {
 		logging.GetWebLogger().Warn("failed to fetch MCP server titles, falling back to names",
 			zap.Error(err),
-			zap.Strings("names", names),
+			zap.String("tenant_id", tenantID),
+			zap.Strings("names", queryNames),
 		)
 		return nil
+	}
+
+	titles := make(map[string]string, len(servers))
+	for name, server := range servers {
+		if server.Title != "" {
+			titles[name] = server.Title
+		}
 	}
 	return titles
 }

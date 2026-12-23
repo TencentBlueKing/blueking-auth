@@ -54,7 +54,7 @@ var _ = Describe("devopsRealm", func() {
 
 	Describe("ResolveResourceDisplay", func() {
 		It("should parse a single service", func() {
-			display, err := r.ResolveResourceDisplay(ctx, []string{"service:codecc"})
+			display, err := r.ResolveResourceDisplay(ctx, "", []string{"service:codecc"})
 			require.NoError(GinkgoT(), err)
 			groups := display.([]devops.ResourceDisplay)
 			require.Len(GinkgoT(), groups, 1)
@@ -65,7 +65,7 @@ var _ = Describe("devopsRealm", func() {
 		})
 
 		It("should parse multiple services", func() {
-			display, err := r.ResolveResourceDisplay(ctx,
+			display, err := r.ResolveResourceDisplay(ctx, "",
 				[]string{"service:codecc", "service:pipeline", "service:turbo"},
 			)
 			require.NoError(GinkgoT(), err)
@@ -75,7 +75,7 @@ var _ = Describe("devopsRealm", func() {
 		})
 
 		It("should error on empty input", func() {
-			_, err := r.ResolveResourceDisplay(ctx, nil)
+			_, err := r.ResolveResourceDisplay(ctx, "", nil)
 			assert.Error(GinkgoT(), err)
 		})
 	})

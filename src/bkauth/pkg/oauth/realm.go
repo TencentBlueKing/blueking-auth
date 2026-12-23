@@ -140,7 +140,12 @@ type Realm interface {
 	// entry at a time: audiences are deduplicated across the whole list, and the
 	// display groups entries of the same kind.
 	ExtractAudiences(ctx context.Context, resources []string) ([]string, error)
-	ResolveResourceDisplay(ctx context.Context, resources []string) (any, error)
+
+	// ResolveResourceDisplay renders the given resource indicators for the
+	// consent and device verification pages. tenantID scopes the upstream
+	// lookups on the same terms as ResolveAudienceDisplays; leaving it empty
+	// yields only tenant-neutral data.
+	ResolveResourceDisplay(ctx context.Context, tenantID string, resources []string) (any, error)
 
 	// IsWildcardAudience reports whether a canonical audience token represents
 	// a wildcard grant spanning multiple resources in this realm.

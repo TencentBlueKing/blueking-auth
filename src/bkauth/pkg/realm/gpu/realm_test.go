@@ -51,7 +51,7 @@ var _ = Describe("gpuRealm", func() {
 
 	Describe("ResolveResourceDisplay", func() {
 		It("should return correct display", func() {
-			display, err := r.ResolveResourceDisplay(ctx, []string{"resource:all"})
+			display, err := r.ResolveResourceDisplay(ctx, "", []string{"resource:all"})
 			require.NoError(GinkgoT(), err)
 			groups := display.([]gpu.ResourceDisplay)
 			require.Len(GinkgoT(), groups, 1)
@@ -63,7 +63,7 @@ var _ = Describe("gpuRealm", func() {
 		})
 
 		It("should error on invalid resource", func() {
-			_, err := r.ResolveResourceDisplay(ctx, []string{"bad"})
+			_, err := r.ResolveResourceDisplay(ctx, "", []string{"bad"})
 			assert.Error(GinkgoT(), err)
 		})
 	})

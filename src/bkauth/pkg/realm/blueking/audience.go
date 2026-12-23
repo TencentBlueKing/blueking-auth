@@ -188,7 +188,7 @@ func parseAudiences(audiences []string) ([]parsedAudience, error) {
 // ResolveAudienceDisplays renders stored tokens for the token list and detail
 // pages.
 //
-// Unlike ResolveResourceDisplay it queries the by-name lookup endpoints rather
+// Unlike ListGrantableResource it queries the by-name lookup endpoints rather
 // than the search endpoints, because a grant outlives the object's visibility: a
 // server that has since been made private must still show up, marked as such,
 // instead of vanishing from a token the user can see is there.
