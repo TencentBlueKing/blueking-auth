@@ -107,34 +107,6 @@ var _ = Describe("oauthClientService", func() {
 		})
 	})
 
-	Describe("Exists", func() {
-		It("should return true when client exists", func() {
-			mockManager.EXPECT().Exists(gomock.Any(), "client-1").Return(true, nil)
-
-			exists, err := svc.Exists(ctx, "client-1")
-
-			Expect(err).NotTo(HaveOccurred())
-			Expect(exists).To(BeTrue())
-		})
-
-		It("should return false when client does not exist", func() {
-			mockManager.EXPECT().Exists(gomock.Any(), "nonexistent").Return(false, nil)
-
-			exists, err := svc.Exists(ctx, "nonexistent")
-
-			Expect(err).NotTo(HaveOccurred())
-			Expect(exists).To(BeFalse())
-		})
-
-		It("should propagate manager errors", func() {
-			mockManager.EXPECT().Exists(gomock.Any(), "client-1").Return(false, errors.New("db error"))
-
-			_, err := svc.Exists(ctx, "client-1")
-
-			Expect(err).To(HaveOccurred())
-		})
-	})
-
 	Describe("GetFlowSpec", func() {
 		It("should return zero-value when client does not exist", func() {
 			mockManager.EXPECT().GetGrants(gomock.Any(), "nonexistent").
@@ -150,6 +122,7 @@ var _ = Describe("oauthClientService", func() {
 			mockManager.EXPECT().GetGrants(gomock.Any(), "client-1").
 				Return(dao.OAuthClientGrants{
 					ID:           "client-1",
+					Type:         "public",
 					RedirectURIs: `["https://a.com/cb","https://b.com/cb"]`,
 					GrantTypes:   "authorization_code,refresh_token,urn:ietf:params:oauth:grant-type:device_code",
 				}, nil)
@@ -158,6 +131,8 @@ var _ = Describe("oauthClientService", func() {
 
 			Expect(err).NotTo(HaveOccurred())
 			Expect(spec.ID).To(Equal("client-1"))
+			Expect(spec.Type).To(Equal("public"))
+			Expect(spec.IsPublic()).To(BeTrue())
 			Expect(spec.RedirectURIs).To(Equal([]string{"https://a.com/cb", "https://b.com/cb"}))
 			Expect(spec.GrantTypes).To(Equal([]string{
 				"authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:device_code",

@@ -87,7 +87,7 @@ func (r *DeviceAuthorizeRequest) Validate(
 	if err != nil {
 		return oauth.NewInvalidTargetError("Invalid resource parameter: " + err.Error())
 	}
-	if err := oauth.ValidateClientAudiences(flowSpec.ID, audiences, realm.IsWildcardAudience); err != nil {
+	if err := oauth.ValidateClientAudiences(flowSpec.Type, audiences, realm.IsWildcardAudience); err != nil {
 		return oauth.NewInvalidTargetError("Invalid resource parameter: " + err.Error())
 	}
 

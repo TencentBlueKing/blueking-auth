@@ -38,6 +38,7 @@ var (
 	AccessTokenCache         *redis.Cache
 	PersonalAccessTokenCache *redis.Cache
 	ExternalAccessTokenCache *redis.Cache
+	OAuthClientFlowSpecCache *redis.Cache
 )
 
 // InitCaches : Cache should only know about get/retrieve data
@@ -107,6 +108,13 @@ func InitCaches(disabled bool) {
 		// inactive is taken as final, so a token it called unknown or revoked is
 		// not asked about again within the TTL. Expiry needs no TTL of its own:
 		// the entry carries exp and IsActive re-evaluates it on every read.
+		5*time.Minute,
+	)
+
+	OAuthClientFlowSpecCache = redis.NewCache(
+		bkauthredis.GetDefaultRedisClient(),
+		// ocfs = oauth client flow spec
+		"ocfs",
 		5*time.Minute,
 	)
 }

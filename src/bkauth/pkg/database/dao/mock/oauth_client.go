@@ -55,21 +55,6 @@ func (mr *MockOAuthClientManagerMockRecorder) Create(ctx, client any) *gomock.Ca
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Create", reflect.TypeOf((*MockOAuthClientManager)(nil).Create), ctx, client)
 }
 
-// Exists mocks base method.
-func (m *MockOAuthClientManager) Exists(ctx context.Context, clientID string) (bool, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "Exists", ctx, clientID)
-	ret0, _ := ret[0].(bool)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// Exists indicates an expected call of Exists.
-func (mr *MockOAuthClientManagerMockRecorder) Exists(ctx, clientID any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Exists", reflect.TypeOf((*MockOAuthClientManager)(nil).Exists), ctx, clientID)
-}
-
 // Get mocks base method.
 func (m *MockOAuthClientManager) Get(ctx context.Context, clientID string) (dao.OAuthClient, error) {
 	m.ctrl.T.Helper()

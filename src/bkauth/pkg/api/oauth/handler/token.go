@@ -24,6 +24,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"bkauth/pkg/cache/impls"
 	"bkauth/pkg/config"
 	"bkauth/pkg/oauth"
 	"bkauth/pkg/service"
@@ -80,8 +81,7 @@ func NewTokenHandler(cfg *config.Config) gin.HandlerFunc {
 			return
 		}
 
-		clientSvc := service.NewOAuthClientService()
-		flowSpec, err := clientSvc.GetFlowSpec(c.Request.Context(), clientID)
+		flowSpec, err := impls.GetOAuthClientFlowSpec(c.Request.Context(), clientID)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, oauth.NewServerError("Failed to load client grants"))
 			return
@@ -99,7 +99,7 @@ func NewTokenHandler(cfg *config.Config) gin.HandlerFunc {
 
 		switch req.GrantType {
 		case oauth.GrantTypeAuthorizationCode:
-			handleAuthorizationCodeGrant(c, cfg, req)
+			handleAuthorizationCodeGrant(c, cfg, req, flowSpec.Type)
 		case oauth.GrantTypeRefreshToken:
 			handleRefreshTokenGrant(c, cfg, req)
 		case oauth.GrantTypeDeviceCode:
@@ -130,7 +130,7 @@ func makeTokenResponse(pair types.TokenPair) TokenResponse {
 	}
 }
 
-func handleAuthorizationCodeGrant(c *gin.Context, cfg *config.Config, req TokenRequest) {
+func handleAuthorizationCodeGrant(c *gin.Context, cfg *config.Config, req TokenRequest, clientType string) {
 	ctx := c.Request.Context()
 	clientID := util.GetClientID(c)
 	if req.Code == "" {
@@ -161,6 +161,7 @@ func handleAuthorizationCodeGrant(c *gin.Context, cfg *config.Config, req TokenR
 		realmName,
 		req.Code,
 		clientID,
+		clientType,
 		req.RedirectURI,
 		req.CodeVerifier,
 	)

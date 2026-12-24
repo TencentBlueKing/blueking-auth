@@ -56,21 +56,6 @@ func (mr *MockOAuthClientServiceMockRecorder) DynamicRegister(ctx, input any) *g
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DynamicRegister", reflect.TypeOf((*MockOAuthClientService)(nil).DynamicRegister), ctx, input)
 }
 
-// Exists mocks base method.
-func (m *MockOAuthClientService) Exists(ctx context.Context, clientID string) (bool, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "Exists", ctx, clientID)
-	ret0, _ := ret[0].(bool)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// Exists indicates an expected call of Exists.
-func (mr *MockOAuthClientServiceMockRecorder) Exists(ctx, clientID any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Exists", reflect.TypeOf((*MockOAuthClientService)(nil).Exists), ctx, clientID)
-}
-
 // Get mocks base method.
 func (m *MockOAuthClientService) Get(ctx context.Context, clientID string) (types.OAuthClient, error) {
 	m.ctrl.T.Helper()

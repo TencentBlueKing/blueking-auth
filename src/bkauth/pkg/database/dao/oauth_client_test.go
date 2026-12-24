@@ -71,39 +71,11 @@ func Test_oauthClientManager_Get_NotFound(t *testing.T) {
 	})
 }
 
-func Test_oauthClientManager_Exists(t *testing.T) {
-	database.RunWithMock(t, func(db *sqlx.DB, mock sqlmock.Sqlmock, t *testing.T) {
-		mockRows := sqlmock.NewRows([]string{"1"}).AddRow(1)
-		mock.ExpectQuery(`^SELECT 1 FROM oauth_client WHERE id = \? LIMIT 1$`).
-			WithArgs("client1").WillReturnRows(mockRows)
-
-		manager := &oauthClientManager{DB: db}
-		exists, err := manager.Exists(context.Background(), "client1")
-
-		assert.NoError(t, err)
-		assert.True(t, exists)
-	})
-}
-
-func Test_oauthClientManager_Exists_NotFound(t *testing.T) {
-	database.RunWithMock(t, func(db *sqlx.DB, mock sqlmock.Sqlmock, t *testing.T) {
-		mockRows := sqlmock.NewRows([]string{"1"})
-		mock.ExpectQuery(`^SELECT 1 FROM oauth_client WHERE id = \? LIMIT 1$`).
-			WithArgs("nonexistent").WillReturnRows(mockRows)
-
-		manager := &oauthClientManager{DB: db}
-		exists, err := manager.Exists(context.Background(), "nonexistent")
-
-		assert.NoError(t, err)
-		assert.False(t, exists)
-	})
-}
-
 func Test_oauthClientManager_GetGrants(t *testing.T) {
 	database.RunWithMock(t, func(db *sqlx.DB, mock sqlmock.Sqlmock, t *testing.T) {
-		mockRows := sqlmock.NewRows([]string{"id", "redirect_uris", "grant_types"}).
-			AddRow("client1", `["https://example.com/cb"]`, "authorization_code")
-		mock.ExpectQuery(`^SELECT id, redirect_uris, grant_types FROM oauth_client WHERE id = \? LIMIT 1$`).
+		mockRows := sqlmock.NewRows([]string{"id", "type", "redirect_uris", "grant_types"}).
+			AddRow("client1", "public", `["https://example.com/cb"]`, "authorization_code")
+		mock.ExpectQuery(`^SELECT id, type, redirect_uris, grant_types FROM oauth_client WHERE id = \? LIMIT 1$`).
 			WithArgs("client1").WillReturnRows(mockRows)
 
 		manager := &oauthClientManager{DB: db}
@@ -111,6 +83,7 @@ func Test_oauthClientManager_GetGrants(t *testing.T) {
 
 		assert.NoError(t, err)
 		assert.Equal(t, "client1", grants.ID)
+		assert.Equal(t, "public", grants.Type)
 		assert.Equal(t, `["https://example.com/cb"]`, grants.RedirectURIs)
 		assert.Equal(t, "authorization_code", grants.GrantTypes)
 	})
@@ -118,8 +91,8 @@ func Test_oauthClientManager_GetGrants(t *testing.T) {
 
 func Test_oauthClientManager_GetGrants_NotFound(t *testing.T) {
 	database.RunWithMock(t, func(db *sqlx.DB, mock sqlmock.Sqlmock, t *testing.T) {
-		mockRows := sqlmock.NewRows([]string{"id", "redirect_uris", "grant_types"})
-		mock.ExpectQuery(`^SELECT id, redirect_uris, grant_types FROM oauth_client WHERE id = \? LIMIT 1$`).
+		mockRows := sqlmock.NewRows([]string{"id", "type", "redirect_uris", "grant_types"})
+		mock.ExpectQuery(`^SELECT id, type, redirect_uris, grant_types FROM oauth_client WHERE id = \? LIMIT 1$`).
 			WithArgs("nonexistent").WillReturnRows(mockRows)
 
 		manager := &oauthClientManager{DB: db}

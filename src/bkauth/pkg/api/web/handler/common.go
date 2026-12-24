@@ -32,11 +32,13 @@ var errTenantMismatch = errors.New("user tenant does not match client tenant")
 // checkUserClientTenant resolves the client's tenant constraint and validates
 // it against the user's tenant.
 //
-// Public clients (DCR) are global and accept any user tenant.
-// Confidential clients inherit tenant_mode / tenant_id from the App record;
-// when tenant_mode is "single", the user's tenant_id must match exactly.
+// Dynamically registered clients (DCR, dcr_*) have no app record and are global.
+// All other clients (including non-DCR public clients backed by a real AppCode)
+// inherit tenant_mode / tenant_id from the App record; when tenant_mode is "single",
+// the user's tenant_id must match exactly.
+// TODO: unify to look up owner_app_code once oauth_client carries owner_app_code.
 func checkUserClientTenant(ctx context.Context, clientID, userTenantID string) error {
-	if oauth.IsPublicClient(clientID) {
+	if oauth.IsDynamicClientID(clientID) {
 		return nil
 	}
 

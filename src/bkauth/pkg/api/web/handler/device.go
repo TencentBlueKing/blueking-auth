@@ -23,6 +23,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"bkauth/pkg/cache/impls"
 	"bkauth/pkg/config"
 	"bkauth/pkg/oauth"
 	"bkauth/pkg/service"
@@ -154,6 +155,16 @@ func NewDeviceConfirmHandler(cfg *config.Config) gin.HandlerFunc {
 			return
 		}
 
+		clientSpec, err := impls.GetOAuthClientFlowSpec(ctx, dc.ClientID)
+		if err != nil {
+			util.WebInternalError(c, "failed to retrieve client information")
+			return
+		}
+		if clientSpec.ID == "" {
+			util.WebInvalidArgumentError(c, "client not found")
+			return
+		}
+
 		var audience []string
 		if len(dc.Resources) > 0 && oauth.IsValidRealm(dc.RealmName) {
 			realm := oauth.GetRealm(dc.RealmName)
@@ -163,7 +174,7 @@ func NewDeviceConfirmHandler(cfg *config.Config) gin.HandlerFunc {
 				return
 			}
 			// Guard in-flight device codes against current public-client policy.
-			if err := oauth.ValidateClientAudiences(dc.ClientID, aud, realm.IsWildcardAudience); err != nil {
+			if err := oauth.ValidateClientAudiences(clientSpec.Type, aud, realm.IsWildcardAudience); err != nil {
 				util.WebInvalidArgumentError(c, "invalid resource parameter: "+err.Error())
 				return
 			}

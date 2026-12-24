@@ -58,18 +58,28 @@ type tokenTTLKey struct {
 	ClientID  string
 }
 
-// ConfidentialClientSecretExemption exempts a confidential client from
-// client_secret verification on the specified realm (exact match only).
-type ConfidentialClientSecretExemption struct {
-	RealmName string
-	ClientID  string
-}
-
 // IntrospectAllowedAppCode grants an AppCode access to the introspect
 // endpoint for a specific realm (exact match only).
 type IntrospectAllowedAppCode struct {
 	RealmName string
 	AppCode   string
+}
+
+// OAuthClientIDAlias rewrites a legacy client_id to its replacement within a
+// specific realm at the HTTP entry boundary (exact match only).
+//
+// Deprecated: temporary compatibility mechanism for retiring legacy client_ids;
+// remove after all legacy clients have migrated.
+type OAuthClientIDAlias struct {
+	RealmName    string
+	FromClientID string
+	ToClientID   string
+}
+
+// clientIDAliasKey is the lookup key for pre-computed client_id alias map.
+type clientIDAliasKey struct {
+	RealmName string
+	ClientID  string
 }
 
 // ExternalTokenAdapter is the service that resolves third-party tokens on
@@ -127,10 +137,11 @@ type OAuth struct {
 	// endpoint, on a per-realm basis (exact match only).
 	// If empty, all requests are denied.
 	IntrospectAllowedAppCodes []IntrospectAllowedAppCode
-	// ConfidentialClientSecretExemptions exempts specific confidential clients
-	// from client_secret verification on a per-(Realm, ClientID) basis (exact match only).
-	// Default: empty (all confidential clients must provide client_secret).
-	ConfidentialClientSecretExemptions []ConfidentialClientSecretExemption
+	// ClientIDAliases rewrites retiring client_ids to their replacement at the
+	// OAuth HTTP entry points on a per-realm basis (exact match only).
+	//
+	// Deprecated: temporary compatibility config; remove once legacy clients migrate.
+	ClientIDAliases []OAuthClientIDAlias
 	// TokenTTLOverrides allows per-(realm, clientID) TTL configuration.
 	// Lookup priority: exact (realm, clientID) > realm wildcard (realm, "*") > global default.
 	TokenTTLOverrides []TokenTTLOverride
@@ -140,10 +151,10 @@ type OAuth struct {
 
 	// tokenTTLMap is pre-computed in Load() for O(1) lookups.
 	tokenTTLMap map[tokenTTLKey]*TokenTTLOverride
-	// secretExemptMap is pre-computed in Load() for O(1) lookups.
-	secretExemptMap map[ConfidentialClientSecretExemption]struct{}
 	// introspectAllowedMap is pre-computed in Load() for O(1) lookups.
 	introspectAllowedMap map[IntrospectAllowedAppCode]struct{}
+	// clientIDAliasMap maps (realm, fromClientID) -> toClientID.
+	clientIDAliasMap map[clientIDAliasKey]string
 }
 
 // load fills the defaults, pre-computes the lookup maps and validates the
@@ -162,17 +173,41 @@ func (o *OAuth) load() error {
 		o.tokenTTLMap[tokenTTLKey{RealmName: ov.RealmName, ClientID: ov.ClientID}] = ov
 	}
 
-	o.secretExemptMap = make(map[ConfidentialClientSecretExemption]struct{}, len(o.ConfidentialClientSecretExemptions))
-	for _, ex := range o.ConfidentialClientSecretExemptions {
-		o.secretExemptMap[ex] = struct{}{}
-	}
-
 	o.introspectAllowedMap = make(map[IntrospectAllowedAppCode]struct{}, len(o.IntrospectAllowedAppCodes))
 	for _, entry := range o.IntrospectAllowedAppCodes {
 		o.introspectAllowedMap[entry] = struct{}{}
 	}
 
+	if err := o.loadClientIDAliases(); err != nil {
+		return err
+	}
+
 	return o.ExternalTokenAdapter.load()
+}
+
+func (o *OAuth) loadClientIDAliases() error {
+	o.clientIDAliasMap = make(map[clientIDAliasKey]string, len(o.ClientIDAliases))
+	for i, alias := range o.ClientIDAliases {
+		if alias.RealmName == "" || alias.FromClientID == "" || alias.ToClientID == "" {
+			return fmt.Errorf(
+				"oauth.clientIDAliases[%d]: realmName, fromClientID, and toClientID are required", i,
+			)
+		}
+		if alias.FromClientID == alias.ToClientID {
+			return fmt.Errorf(
+				"oauth.clientIDAliases[%d]: fromClientID and toClientID must differ (%q)", i, alias.FromClientID,
+			)
+		}
+		key := clientIDAliasKey{RealmName: alias.RealmName, ClientID: alias.FromClientID}
+		if existing, exists := o.clientIDAliasMap[key]; exists && existing != alias.ToClientID {
+			return fmt.Errorf(
+				"oauth.clientIDAliases[%d]: conflicting targets for (%q, %q): %q vs %q",
+				i, alias.RealmName, alias.FromClientID, existing, alias.ToClientID,
+			)
+		}
+		o.clientIDAliasMap[key] = alias.ToClientID
+	}
+	return nil
 }
 
 // ResolveTokenTTL returns the effective (accessTokenTTL, refreshTokenTTL) for the
@@ -219,11 +254,15 @@ func (o *OAuth) IsIntrospectAllowed(realmName, appCode string) bool {
 	return ok
 }
 
-// IsClientSecretExempt reports whether the given (realmName, clientID) is exempt
-// from client_secret verification (exact match only).
-func (o *OAuth) IsClientSecretExempt(realmName, clientID string) bool {
-	_, ok := o.secretExemptMap[ConfidentialClientSecretExemption{RealmName: realmName, ClientID: clientID}]
-	return ok
+// ResolveClientIDAlias maps a retiring client_id to its replacement within
+// realmName, or returns clientID unchanged when no alias applies.
+//
+// Deprecated: temporary compatibility helper; remove together with ClientIDAliases.
+func (o *OAuth) ResolveClientIDAlias(realmName, clientID string) string {
+	if target, ok := o.clientIDAliasMap[clientIDAliasKey{RealmName: realmName, ClientID: clientID}]; ok {
+		return target
+	}
+	return clientID
 }
 
 // IsAcceptedTokenFormat reports whether raw has a format the adapter is

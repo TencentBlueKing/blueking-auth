@@ -98,7 +98,7 @@ func (r *AuthorizeRequest) Validate(
 		return true, oauth.NewUnsupportedResponseTypeError("Only 'code' response type is supported")
 	}
 
-	isPublic := oauth.IsPublicClient(flowSpec.ID)
+	isPublic := flowSpec.IsPublic()
 	if r.State == "" && !isPublic {
 		return true, oauth.NewInvalidRequestError("state is required")
 	}
@@ -130,7 +130,7 @@ func (r *AuthorizeRequest) Validate(
 	if err != nil {
 		return true, oauth.NewInvalidTargetError("Invalid resource parameter: " + err.Error())
 	}
-	if err := oauth.ValidateClientAudiences(flowSpec.ID, audiences, realm.IsWildcardAudience); err != nil {
+	if err := oauth.ValidateClientAudiences(flowSpec.Type, audiences, realm.IsWildcardAudience); err != nil {
 		return true, oauth.NewInvalidTargetError("Invalid resource parameter: " + err.Error())
 	}
 
@@ -147,6 +147,10 @@ func NewAuthorizeHandler(cfg *config.Config) gin.HandlerFunc {
 			c.JSON(http.StatusBadRequest, oauth.NewInvalidRequestError(util.ValidationErrorMessage(err)))
 			return
 		}
+
+		// Deprecated: temporary compatibility shim for retiring client_ids;
+		// remove once legacy clients finish migrating to their replacement IDs.
+		req.ClientID = cfg.OAuth.ResolveClientIDAlias(util.GetRealmName(c), req.ClientID)
 
 		clientSvc := service.NewOAuthClientService()
 		canRedirect, err := req.Validate(c, clientSvc)

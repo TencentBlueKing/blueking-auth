@@ -56,16 +56,16 @@ func (mr *MockOAuthAuthorizationCodeServiceMockRecorder) CreateAuthorizationCode
 }
 
 // ValidateAndConsume mocks base method.
-func (m *MockOAuthAuthorizationCodeService) ValidateAndConsume(ctx context.Context, realmName, code, clientID, redirectURI, codeVerifier string) (types.ConsumedAuthorizationCode, error) {
+func (m *MockOAuthAuthorizationCodeService) ValidateAndConsume(ctx context.Context, realmName, code, clientID, clientType, redirectURI, codeVerifier string) (types.ConsumedAuthorizationCode, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ValidateAndConsume", ctx, realmName, code, clientID, redirectURI, codeVerifier)
+	ret := m.ctrl.Call(m, "ValidateAndConsume", ctx, realmName, code, clientID, clientType, redirectURI, codeVerifier)
 	ret0, _ := ret[0].(types.ConsumedAuthorizationCode)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // ValidateAndConsume indicates an expected call of ValidateAndConsume.
-func (mr *MockOAuthAuthorizationCodeServiceMockRecorder) ValidateAndConsume(ctx, realmName, code, clientID, redirectURI, codeVerifier any) *gomock.Call {
+func (mr *MockOAuthAuthorizationCodeServiceMockRecorder) ValidateAndConsume(ctx, realmName, code, clientID, clientType, redirectURI, codeVerifier any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ValidateAndConsume", reflect.TypeOf((*MockOAuthAuthorizationCodeService)(nil).ValidateAndConsume), ctx, realmName, code, clientID, redirectURI, codeVerifier)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ValidateAndConsume", reflect.TypeOf((*MockOAuthAuthorizationCodeService)(nil).ValidateAndConsume), ctx, realmName, code, clientID, clientType, redirectURI, codeVerifier)
 }

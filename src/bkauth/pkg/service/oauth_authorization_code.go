@@ -36,8 +36,10 @@ const OAuthAuthorizationCodeSVC = "OAuthAuthorizationCodeSVC"
 // OAuthAuthorizationCodeService defines the interface for authorization code lifecycle operations.
 type OAuthAuthorizationCodeService interface {
 	CreateAuthorizationCode(ctx context.Context, input types.CreateAuthorizationCodeInput) error
+	// TODO: Group the six string arguments into a ConsumeAuthorizationCodeInput
+	// struct so callers cannot silently swap positional arguments.
 	ValidateAndConsume(
-		ctx context.Context, realmName, code, clientID, redirectURI, codeVerifier string,
+		ctx context.Context, realmName, code, clientID, clientType, redirectURI, codeVerifier string,
 	) (types.ConsumedAuthorizationCode, error)
 }
 
@@ -88,7 +90,7 @@ func (s *oauthAuthorizationCodeService) CreateAuthorizationCode(
 // marks it as used. Returns the decoded authorization code data on success.
 func (s *oauthAuthorizationCodeService) ValidateAndConsume(
 	ctx context.Context,
-	realmName, code, clientID, redirectURI, codeVerifier string,
+	realmName, code, clientID, clientType, redirectURI, codeVerifier string,
 ) (types.ConsumedAuthorizationCode, error) {
 	errorWrapf := errorx.NewLayerFunctionErrorWrapf(OAuthAuthorizationCodeSVC, "ValidateAndConsume")
 
@@ -122,7 +124,7 @@ func (s *oauthAuthorizationCodeService) ValidateAndConsume(
 	}
 
 	// Public clients must always use PKCE with S256 (RFC 9700).
-	if oauth.IsPublicClient(clientID) && (authCode.CodeChallenge == "" ||
+	if clientType == oauth.ClientTypePublic && (authCode.CodeChallenge == "" ||
 		authCode.CodeChallengeMethod != oauth.CodeChallengeMethodS256 || codeVerifier == "") {
 		return types.ConsumedAuthorizationCode{}, oauth.ErrInvalidCodeVerifier
 	}

@@ -28,29 +28,17 @@ import (
 )
 
 var _ = Describe("Client", func() {
-	Describe("IsPublicClient", func() {
+	Describe("IsDynamicClientID", func() {
 		DescribeTable("cases",
 			func(clientID string, want bool) {
-				assert.Equal(GinkgoT(), want, oauth.IsPublicClient(clientID))
+				assert.Equal(GinkgoT(), want, oauth.IsDynamicClientID(clientID))
 			},
 			Entry("dcr prefix", "dcr_abc123def456", true),
 			Entry("dcr prefix only", "dcr_", true),
-			Entry("confidential app", "my-app", false),
+			Entry("non-dcr app", "my-app", false),
 			Entry("empty", "", false),
 			Entry("partial prefix", "dcr", false),
 			Entry("uppercase prefix", "DCR_abc123", false),
-		)
-	})
-
-	Describe("ResolveAppCode", func() {
-		DescribeTable("cases",
-			func(clientID, expected string) {
-				assert.Equal(GinkgoT(), expected, oauth.ResolveAppCode(clientID))
-			},
-			Entry("confidential client returns client_id as app_code",
-				"my-app", "my-app"),
-			Entry("public client returns sentinel",
-				"dcr_abc123", "public"),
 		)
 	})
 

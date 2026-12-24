@@ -534,8 +534,7 @@ func (s *personalAccessTokenService) GetByTokenHash(
 	}
 
 	// ClientID == PersonalAppCode makes introspection report
-	// client_id == bk_app_code == personal with zero changes to the response
-	// assembly (ResolveAppCode returns any non-dcr id unchanged).
+	// client_id == bk_app_code == personal (PATs do not look up oauth_client).
 	return types.ResolvedAccessToken{
 		ClientID:  oauth.PersonalAppCode,
 		RealmName: daoToken.RealmName,

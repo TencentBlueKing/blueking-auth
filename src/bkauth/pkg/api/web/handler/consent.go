@@ -147,6 +147,18 @@ func NewConsentConfirmHandler(cfg *config.Config) gin.HandlerFunc {
 			return
 		}
 
+		clientSpec, err := impls.GetOAuthClientFlowSpec(ctx, consent.ClientID)
+		if err != nil {
+			util.WebInternalError(c, "Failed to retrieve client information")
+			return
+		}
+		if clientSpec.ID == "" {
+			redirectURL := oauth.BuildErrorRedirectURL(consent.RedirectURI, consent.State,
+				oauth.ErrorCodeInvalidClient, "Client not found")
+			util.WebSuccess(c, consentConfirmResponse{RedirectURL: redirectURL})
+			return
+		}
+
 		realm := oauth.GetRealm(consent.RealmName)
 		audience, err := realm.ExtractAudiences(ctx, consent.Resources)
 		if err != nil {
@@ -154,7 +166,7 @@ func NewConsentConfirmHandler(cfg *config.Config) gin.HandlerFunc {
 			return
 		}
 		// Guard in-flight consent sessions against current public-client policy.
-		if err := oauth.ValidateClientAudiences(consent.ClientID, audience, realm.IsWildcardAudience); err != nil {
+		if err := oauth.ValidateClientAudiences(clientSpec.Type, audience, realm.IsWildcardAudience); err != nil {
 			redirectURL := oauth.BuildErrorRedirectURL(consent.RedirectURI, consent.State,
 				oauth.ErrorCodeInvalidTarget, "Invalid resource parameter: "+err.Error())
 			util.WebSuccess(c, consentConfirmResponse{RedirectURL: redirectURL})
