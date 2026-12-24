@@ -23,6 +23,8 @@ import (
 	"errors"
 	"time"
 
+	"github.com/alicebob/miniredis"
+	goredis "github.com/go-redis/redis/v8"
 	. "github.com/onsi/ginkgo/v2"
 	"github.com/stretchr/testify/assert"
 	"go.uber.org/mock/gomock"
@@ -35,97 +37,66 @@ import (
 )
 
 var _ = Describe("OAuthClientFlowSpecCache", func() {
+	const clientID = "bk-gpu-cli"
+	ctx := context.Background()
+	var svc *mock.MockOAuthClientService
+
 	BeforeEach(func() {
-		cli := newTestRedisClient()
+		mr, err := miniredis.Run()
+		if !assert.NoError(GinkgoT(), err) {
+			return
+		}
+		DeferCleanup(mr.Close)
+		cli := goredis.NewClient(&goredis.Options{Addr: mr.Addr()})
+		DeferCleanup(cli.Close)
+
+		origCache, origRetrieve := OAuthClientFlowSpecCache, retrieveOAuthClientFlowSpec
+		DeferCleanup(func() {
+			OAuthClientFlowSpecCache, retrieveOAuthClientFlowSpec = origCache, origRetrieve
+		})
 		OAuthClientFlowSpecCache = redis.NewMockCache(cli, "mockOAuthClientFlowSpec", 5*time.Minute)
+		svc = mock.NewMockOAuthClientService(gomock.NewController(GinkgoT()))
+		retrieveOAuthClientFlowSpec = func(ctx context.Context, key cache.Key) (interface{}, error) {
+			return svc.GetFlowSpec(ctx, key.(OAuthClientIDKey).ClientID)
+		}
 	})
 
 	It("Key", func() {
-		key := OAuthClientIDKey{ClientID: "bk-gpu-cli"}
-		assert.Equal(GinkgoT(), "bk-gpu-cli", key.Key())
+		key := OAuthClientIDKey{ClientID: clientID}
+		assert.Equal(GinkgoT(), clientID, key.Key())
 	})
 
-	Context("GetOAuthClientFlowSpec", func() {
-		var ctl *gomock.Controller
-		BeforeEach(func() {
-			ctl = gomock.NewController(GinkgoT())
-		})
-		AfterEach(func() {
-			ctl.Finish()
-		})
-
-		It("ok", func() {
-			mockSvc := mock.NewMockOAuthClientService(ctl)
-			mockSvc.EXPECT().
-				GetFlowSpec(gomock.Any(), "bk-gpu-cli").
-				Return(types.OAuthClientFlowSpec{
-					ID:           "bk-gpu-cli",
-					Type:         oauth.ClientTypePublic,
-					GrantTypes:   []string{oauth.GrantTypeRefreshToken, oauth.GrantTypeDeviceCode},
-					RedirectURIs: []string{},
-				}, nil).
-				Times(1)
-
-			origRetrieve := retrieveOAuthClientFlowSpec
-			retrieveOAuthClientFlowSpec = func(ctx context.Context, key cache.Key) (interface{}, error) {
-				k := key.(OAuthClientIDKey)
-				return mockSvc.GetFlowSpec(ctx, k.ClientID)
+	DescribeTable("caches the result until explicitly invalidated",
+		func(initial types.OAuthClientFlowSpec) {
+			svc.EXPECT().GetFlowSpec(gomock.Any(), clientID).Return(initial, nil).Times(1)
+			for range 2 {
+				spec, err := GetOAuthClientFlowSpec(ctx, clientID)
+				assert.NoError(GinkgoT(), err)
+				assert.Equal(GinkgoT(), initial, spec)
 			}
-			defer func() { retrieveOAuthClientFlowSpec = origRetrieve }()
 
-			spec, err := GetOAuthClientFlowSpec(context.Background(), "bk-gpu-cli")
+			assert.NoError(GinkgoT(), DeleteOAuthClientFlowSpecCache(ctx, clientID))
+			updated := types.OAuthClientFlowSpec{ID: clientID, Type: oauth.ClientTypePublic}
+			svc.EXPECT().GetFlowSpec(gomock.Any(), clientID).Return(updated, nil).Times(1)
+			spec, err := GetOAuthClientFlowSpec(ctx, clientID)
 			assert.NoError(GinkgoT(), err)
-			assert.Equal(GinkgoT(), "bk-gpu-cli", spec.ID)
-			assert.Equal(GinkgoT(), oauth.ClientTypePublic, spec.Type)
-			assert.True(GinkgoT(), spec.IsPublic())
-			assert.Equal(GinkgoT(), []string{oauth.GrantTypeRefreshToken, oauth.GrantTypeDeviceCode}, spec.GrantTypes)
+			assert.Equal(GinkgoT(), updated, spec)
+		},
+		Entry("missing client before registration", types.OAuthClientFlowSpec{}),
+		Entry("registered client before a type change", types.OAuthClientFlowSpec{
+			ID:           clientID,
+			Type:         oauth.ClientTypeConfidential,
+			GrantTypes:   []string{oauth.GrantTypeRefreshToken, oauth.GrantTypeDeviceCode},
+			RedirectURIs: []string{},
+		}),
+	)
 
-			// Second read should hit Redis cache without calling service again.
-			spec2, err := GetOAuthClientFlowSpec(context.Background(), "bk-gpu-cli")
-			assert.NoError(GinkgoT(), err)
-			assert.Equal(GinkgoT(), spec, spec2)
-		})
-
-		It("error", func() {
-			mockSvc := mock.NewMockOAuthClientService(ctl)
-			mockSvc.EXPECT().
-				GetFlowSpec(gomock.Any(), "bk-gpu-cli").
-				Return(types.OAuthClientFlowSpec{}, errors.New("db error")).
-				AnyTimes()
-
-			origRetrieve := retrieveOAuthClientFlowSpec
-			retrieveOAuthClientFlowSpec = func(ctx context.Context, key cache.Key) (interface{}, error) {
-				k := key.(OAuthClientIDKey)
-				return mockSvc.GetFlowSpec(ctx, k.ClientID)
-			}
-			defer func() { retrieveOAuthClientFlowSpec = origRetrieve }()
-
-			_, err := GetOAuthClientFlowSpec(context.Background(), "bk-gpu-cli")
-			assert.Error(GinkgoT(), err)
-		})
-
-		It("not found returns zero value", func() {
-			mockSvc := mock.NewMockOAuthClientService(ctl)
-			mockSvc.EXPECT().
-				GetFlowSpec(gomock.Any(), "nonexistent").
-				Return(types.OAuthClientFlowSpec{}, nil).
-				AnyTimes()
-
-			origRetrieve := retrieveOAuthClientFlowSpec
-			retrieveOAuthClientFlowSpec = func(ctx context.Context, key cache.Key) (interface{}, error) {
-				k := key.(OAuthClientIDKey)
-				return mockSvc.GetFlowSpec(ctx, k.ClientID)
-			}
-			defer func() { retrieveOAuthClientFlowSpec = origRetrieve }()
-
-			spec, err := GetOAuthClientFlowSpec(context.Background(), "nonexistent")
-			assert.NoError(GinkgoT(), err)
-			assert.Equal(GinkgoT(), "", spec.ID)
-		})
-	})
-
-	It("DeleteOAuthClientFlowSpecCache", func() {
-		err := DeleteOAuthClientFlowSpecCache(context.Background(), "bk-gpu-cli")
-		assert.NoError(GinkgoT(), err)
+	It("does not cache lookup failures", func() {
+		svc.EXPECT().GetFlowSpec(gomock.Any(), clientID).
+			Return(types.OAuthClientFlowSpec{}, errors.New("db error")).Times(2)
+		for range 2 {
+			_, err := GetOAuthClientFlowSpec(ctx, clientID)
+			assert.ErrorContains(GinkgoT(), err, "db error")
+		}
 	})
 })

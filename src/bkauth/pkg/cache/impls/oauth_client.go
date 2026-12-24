@@ -59,6 +59,9 @@ func GetOAuthClientFlowSpec(
 	return spec, nil
 }
 
+// DeleteOAuthClientFlowSpecCache invalidates both registered and missing clients.
+// TODO: Call this from the client management handlers after a successful create,
+// update, or delete so cached misses and stale grants do not survive the change.
 func DeleteOAuthClientFlowSpecCache(ctx context.Context, clientID string) error {
 	key := OAuthClientIDKey{
 		ClientID: clientID,

@@ -23,9 +23,11 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
 
 	"bkauth/pkg/cache/impls"
 	"bkauth/pkg/config"
+	"bkauth/pkg/logging"
 	"bkauth/pkg/oauth"
 	"bkauth/pkg/service/types"
 	"bkauth/pkg/util"
@@ -79,7 +81,7 @@ func NewIntrospectHandler(cfg *config.Config) gin.HandlerFunc {
 		realmName := util.GetRealmName(c)
 		token, err := resolveAccessToken(ctx, cfg, realmName, req.Token)
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, oauth.NewServerError("failed to introspect token: "+err.Error()))
+			handleIntrospectionError(c, err)
 			return
 		}
 
@@ -97,12 +99,21 @@ func NewIntrospectHandler(cfg *config.Config) gin.HandlerFunc {
 
 		resp, err := newActiveIntrospectionResponse(ctx, token)
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, oauth.NewServerError("failed to introspect token: "+err.Error()))
+			handleIntrospectionError(c, err)
 			return
 		}
 
 		c.JSON(http.StatusOK, resp)
 	}
+}
+
+func handleIntrospectionError(c *gin.Context, err error) {
+	logging.GetSystemLogger().Error("failed to introspect token",
+		zap.String("request_id", util.GetRequestID(c)),
+		zap.String("realm_name", util.GetRealmName(c)),
+		zap.Error(err),
+	)
+	c.JSON(http.StatusInternalServerError, oauth.NewServerError("Failed to introspect token"))
 }
 
 // resolveAccessToken routes a token by format to the one store that can own it:

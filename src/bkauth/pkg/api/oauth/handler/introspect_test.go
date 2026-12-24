@@ -20,9 +20,13 @@ package handler
 
 import (
 	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"time"
 
 	"github.com/alicebob/miniredis"
+	"github.com/gin-gonic/gin"
 	goredis "github.com/go-redis/redis/v8"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -33,6 +37,21 @@ import (
 	"bkauth/pkg/oauth"
 	"bkauth/pkg/service/types"
 )
+
+var _ = Describe("handleIntrospectionError", func() {
+	It("returns a fixed server error without internal lookup details", func() {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+
+		handleIntrospectionError(c, errors.New("database unavailable"))
+
+		Expect(w.Code).To(Equal(http.StatusInternalServerError))
+		Expect(w.Body.String()).To(MatchJSON(`{
+			"error": "server_error",
+			"error_description": "Failed to introspect token"
+		}`))
+	})
+})
 
 var _ = Describe("newActiveIntrospectionResponse", func() {
 	var (
