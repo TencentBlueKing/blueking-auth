@@ -46,6 +46,7 @@ var _ = Describe("DeviceAuthorizeRequest.Validate", func() {
 
 	validFlowSpec := types.OAuthClientFlowSpec{
 		ID:         clientID,
+		Type:       oauth.ClientTypeConfidential,
 		GrantTypes: []string{oauth.GrantTypeDeviceCode},
 	}
 
@@ -109,6 +110,7 @@ var _ = Describe("DeviceAuthorizeRequest.Validate", func() {
 	It("should allow a legacy DCR client when device_code is already registered", func() {
 		spec := validFlowSpec
 		spec.ID = "dcr_abc123"
+		spec.Type = oauth.ClientTypePublic
 		util.SetClientID(c, spec.ID)
 		validReq.ClientID = spec.ID
 		clientSvc.EXPECT().GetFlowSpec(gomock.Any(), spec.ID).Return(spec, nil)
@@ -159,9 +161,10 @@ var _ = Describe("DeviceAuthorizeRequest.Validate", func() {
 	})
 
 	DescribeTable("should reject wildcard resources for public clients",
-		func(resources []string) {
+		func(pubClientID string, resources []string) {
 			spec := validFlowSpec
-			spec.ID = "dcr_abc123"
+			spec.ID = pubClientID
+			spec.Type = oauth.ClientTypePublic
 			util.SetClientID(c, spec.ID)
 			validReq.ClientID = spec.ID
 			validReq.Resources = resources
@@ -172,9 +175,10 @@ var _ = Describe("DeviceAuthorizeRequest.Validate", func() {
 			Expect(oauthErr.Code).To(Equal(oauth.ErrorCodeInvalidTarget))
 			Expect(oauthErr.Description).To(ContainSubstring("wildcard"))
 		},
-		Entry("all MCP servers", []string{"mcp:*"}),
-		Entry("all APIs of one gateway", []string{"gateway:bk-paas/api:*"}),
-		Entry("all APIs of all gateways", []string{"gateway:*/api:*"}),
+		Entry("all MCP servers", "dcr_abc123", []string{"mcp:*"}),
+		Entry("all APIs of one gateway", "dcr_abc123", []string{"gateway:bk-paas/api:*"}),
+		Entry("all APIs of all gateways", "dcr_abc123", []string{"gateway:*/api:*"}),
+		Entry("non-DCR public client with wildcard", "bk-gpu-cli", []string{"mcp:*"}),
 	)
 
 	It("should accept wildcard resources for confidential clients", func() {

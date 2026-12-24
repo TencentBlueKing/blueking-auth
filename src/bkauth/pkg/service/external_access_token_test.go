@@ -72,15 +72,16 @@ var _ = Describe("ExternalAccessTokenService", func() {
 		}
 	}
 
-	It("passes an active answer through", func() {
+	DescribeTable("passes an active answer through", func(clientID string) {
 		resp := activeResponse()
+		resp.ClientID = clientID
 		introspector.EXPECT().Introspect(gomock.Any(), realm, raw).Return(resp, nil)
 
 		token, err := svc.Resolve(ctx, realm, raw)
 
 		assert.NoError(GinkgoT(), err)
 		assert.Equal(GinkgoT(), types.ResolvedAccessToken{
-			ClientID:  oauth.PersonalAppCode,
+			ClientID:  clientID,
 			TenantID:  "default",
 			RealmName: realm,
 			Sub:       "u1",
@@ -89,7 +90,10 @@ var _ = Describe("ExternalAccessTokenService", func() {
 			ExpiresAt: resp.ExpiresAt,
 		}, token)
 		assert.True(GinkgoT(), token.IsActive())
-	})
+	},
+		Entry("personal", oauth.PersonalAppCode),
+		Entry("public", oauth.PublicAppCode),
+	)
 
 	DescribeTable("passes an active token whose audiences none mapped to BlueKing",
 		func(audience []string) {
@@ -167,6 +171,8 @@ var _ = Describe("ExternalAccessTokenService", func() {
 			assert.ErrorIs(GinkgoT(), err, ErrExternalTokenContractViolation)
 		},
 		Entry("client_id empty", func(r *tokenadapter.Response) { r.ClientID = "" }),
+		Entry("application client_id", func(r *tokenadapter.Response) { r.ClientID = "my-app" }),
+		Entry("DCR client_id", func(r *tokenadapter.Response) { r.ClientID = "dcr_abc123" }),
 		Entry("sub empty", func(r *tokenadapter.Response) { r.Sub = "" }),
 		Entry("username empty", func(r *tokenadapter.Response) { r.Username = "" }),
 		Entry("tenant_id empty", func(r *tokenadapter.Response) { r.TenantID = "" }),

@@ -129,8 +129,8 @@ func NormalizeResources(resources []string) ([]string, error) {
 
 // ValidateClientAudiences enforces client-level audience restrictions.
 // Public clients are not allowed to hold wildcard audiences.
-func ValidateClientAudiences(clientID string, audiences []string, isWildcard func(string) bool) error {
-	if !IsPublicClient(clientID) || isWildcard == nil {
+func ValidateClientAudiences(clientType string, audiences []string, isWildcard func(string) bool) error {
+	if clientType != ClientTypePublic || isWildcard == nil {
 		return nil
 	}
 	if idx := slices.IndexFunc(audiences, isWildcard); idx >= 0 {

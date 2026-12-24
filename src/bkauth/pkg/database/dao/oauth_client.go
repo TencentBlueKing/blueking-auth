@@ -32,8 +32,7 @@ import (
 )
 
 // OAuthClient represents an OAuth client.
-// type=public: created via DCR, client_id is dcr_xxx.
-// type=confidential: sourced from App, client_id is app_code.
+// Type records whether the client can keep a secret, independent of its ID or registration method.
 type OAuthClient struct {
 	ID   string `db:"id"`
 	Name string `db:"name"`
@@ -49,6 +48,7 @@ type OAuthClient struct {
 // OAuthClientGrants holds the authorization capability configuration of the client.
 type OAuthClientGrants struct {
 	ID           string `db:"id"`
+	Type         string `db:"type"`
 	RedirectURIs string `db:"redirect_uris"` // JSON array
 	GrantTypes   string `db:"grant_types"`   // comma-separated
 }
@@ -65,7 +65,6 @@ type OAuthClientDisplay struct {
 type OAuthClientManager interface {
 	Create(ctx context.Context, client OAuthClient) error
 	Get(ctx context.Context, clientID string) (OAuthClient, error)
-	Exists(ctx context.Context, clientID string) (bool, error)
 	GetGrants(ctx context.Context, clientID string) (OAuthClientGrants, error)
 	GetDisplay(ctx context.Context, clientID string) (OAuthClientDisplay, error)
 }
@@ -122,21 +121,8 @@ func (m *oauthClientManager) Get(ctx context.Context, clientID string) (client O
 	return client, err
 }
 
-func (m *oauthClientManager) Exists(ctx context.Context, clientID string) (bool, error) {
-	var exists int
-	query := `SELECT 1 FROM oauth_client WHERE id = ? LIMIT 1`
-	err := database.SqlxGet(ctx, m.DB, &exists, query, clientID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return true, nil
-}
-
 func (m *oauthClientManager) GetGrants(ctx context.Context, clientID string) (grants OAuthClientGrants, err error) {
-	query := `SELECT id, redirect_uris, grant_types FROM oauth_client WHERE id = ? LIMIT 1`
+	query := `SELECT id, type, redirect_uris, grant_types FROM oauth_client WHERE id = ? LIMIT 1`
 	err = database.SqlxGet(ctx, m.DB, &grants, query, clientID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return grants, nil

@@ -27,7 +27,6 @@ import (
 	"bkauth/pkg/cache/impls"
 	"bkauth/pkg/config"
 	pkgoauth "bkauth/pkg/oauth"
-	"bkauth/pkg/service"
 	"bkauth/pkg/util"
 )
 
@@ -54,8 +53,8 @@ func RealmMiddleware() gin.HandlerFunc {
 // It enforces the full authentication chain:
 //  1. Extract credentials (HTTP Basic Auth > POST body)
 //  2. Require client_id, otherwise 400
-//  3. Look up the client, 401 if not registered
-//  4. If confidential, verify client_secret (with realm-level exemptions), 401 on failure
+//  3. Look up the client, 500 on lookup failure or 401 if not registered
+//  4. If confidential, verify client_secret, 401 on failure
 //  5. Store the authenticated client_id in gin context
 func ClientAuthMiddleware(cfg *config.Config) gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -87,25 +86,22 @@ func ClientAuthMiddleware(cfg *config.Config) gin.HandlerFunc {
 			return
 		}
 
-		clientSvc := service.NewOAuthClientService()
-		// TODO: consider adding cache for client existence check to reduce DB queries
-		exists, err := clientSvc.Exists(ctx, clientID)
-		if err != nil || !exists {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, pkgoauth.OAuthError{
-				Code:        "invalid_client",
-				Description: "Client not found",
-			})
+		// Deprecated: temporary compatibility shim for retiring client_ids;
+		// remove once legacy clients finish migrating to their replacement IDs.
+		clientID = cfg.OAuth.ResolveClientIDAlias(realmName, clientID)
+
+		clientSpec, err := impls.GetOAuthClientFlowSpec(ctx, clientID)
+		if err != nil {
+			c.AbortWithStatusJSON(http.StatusInternalServerError, pkgoauth.NewServerError("Failed to load client grants"))
+			return
+		}
+		if clientSpec.ID == "" {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, pkgoauth.NewInvalidClientError("Client not found"))
 			return
 		}
 
-		// FIXME(nan): security decision is bound to a naming convention (IsPublicClient);
-		//  should be determined by a persistent client_type attribute from the database instead.
-		//  Mitigation: AppCode registration will reject IDs that match the dynamic client ID
-		//  prefix (e.g. "dcr_"), preventing confidential clients from being misclassified as public.
-		if !pkgoauth.IsPublicClient(clientID) {
-			if authErr := authenticateConfidentialClient(
-				ctx, clientID, clientSecret, &cfg.OAuth, realmName,
-			); authErr != nil {
+		if !clientSpec.IsPublic() {
+			if authErr := authenticateConfidentialClient(ctx, clientID, clientSecret); authErr != nil {
 				c.AbortWithStatusJSON(http.StatusUnauthorized, pkgoauth.OAuthError{
 					Code:        "invalid_client",
 					Description: "Client authentication failed",
@@ -172,32 +168,18 @@ func RealmAuthMiddleware(cfg *config.Config) gin.HandlerFunc {
 }
 
 // authenticateConfidentialClient verifies the client_secret for a confidential client.
-//
-// Logic:
-//   - Secret provided: always verify, regardless of exemption status.
-//   - Secret absent: allow only if (realm, clientID) is explicitly exempted via config;
-//     otherwise reject.
-func authenticateConfidentialClient(
-	ctx context.Context,
-	clientID, clientSecret string,
-	oauthCfg *config.OAuth,
-	realmName string,
-) error {
-	if clientSecret != "" {
-		// TODO: decide between impls.VerifyAccessKey (redis-backed, access_key table)
-		//  vs impls.VerifyAccessApp (in-memory, app cache). VerifyAccessKey checks the
-		//  dedicated access_key secret; VerifyAccessApp checks the app-level secret from
-		//  the in-memory app cache. Need to clarify which credential the OAuth client
-		//  should present here.
-		if !impls.VerifyAccessApp(ctx, clientID, clientSecret) {
-			return pkgoauth.ErrInvalidClientSecret
-		}
-		return nil
-	}
-
-	if !oauthCfg.IsClientSecretExempt(realmName, clientID) {
+func authenticateConfidentialClient(ctx context.Context, clientID, clientSecret string) error {
+	if clientSecret == "" {
 		return pkgoauth.ErrMissingClientSecret
 	}
 
+	// TODO: decide between impls.VerifyAccessKey (redis-backed, access_key table)
+	//  vs impls.VerifyAccessApp (in-memory, app cache). VerifyAccessKey checks the
+	//  dedicated access_key secret; VerifyAccessApp checks the app-level secret from
+	//  the in-memory app cache. Need to clarify which credential the OAuth client
+	//  should present here.
+	if !impls.VerifyAccessApp(ctx, clientID, clientSecret) {
+		return pkgoauth.ErrInvalidClientSecret
+	}
 	return nil
 }

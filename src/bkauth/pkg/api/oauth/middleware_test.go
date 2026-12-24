@@ -19,13 +19,26 @@
 package oauth
 
 import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/alicebob/miniredis"
+	"github.com/gin-gonic/gin"
+	goredis "github.com/go-redis/redis/v8"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/stretchr/testify/assert"
 
+	"bkauth/pkg/cache/impls"
+	"bkauth/pkg/cache/redis"
 	"bkauth/pkg/config"
+	"bkauth/pkg/database"
 	pkgoauth "bkauth/pkg/oauth"
 )
 
@@ -34,18 +47,56 @@ func TestMiddleware(t *testing.T) {
 	RunSpecs(t, "OAuth Middleware Suite")
 }
 
-var _ = Describe("authenticateConfidentialClient", func() {
-	// Non-exempt paths only; exemption lookup is tested in config_test.go
-	// via IsClientSecretExempt.
-	It("should fail when secret is empty and no exemptions", func() {
-		oauthCfg := &config.OAuth{}
-		err := authenticateConfidentialClient(nil, "strict_app", "", oauthCfg, "blueking")
-		assert.ErrorIs(GinkgoT(), err, pkgoauth.ErrMissingClientSecret)
-	})
+var _ = Describe("ClientAuthMiddleware", func() {
+	DescribeTable("distinguishes a failed lookup from an unregistered client",
+		func(lookupErr error, status int, code string) {
+			t := GinkgoT()
+			mr, err := miniredis.Run()
+			if !assert.NoError(t, err) {
+				return
+			}
+			DeferCleanup(mr.Close)
+			cli := goredis.NewClient(&goredis.Options{Addr: mr.Addr()})
+			DeferCleanup(cli.Close)
+			db, mock := database.NewMockSqlxDB()
+			DeferCleanup(mock.ExpectationsWereMet)
+			DeferCleanup(db.Close)
+			oldDB, oldCache := database.DefaultDBClient, impls.OAuthClientFlowSpecCache
+			DeferCleanup(func() {
+				database.DefaultDBClient, impls.OAuthClientFlowSpecCache = oldDB, oldCache
+			})
+			database.DefaultDBClient = &database.DBClient{DB: db}
+			impls.OAuthClientFlowSpecCache = redis.NewMockCache(cli, "ocfs", time.Minute)
+			query := mock.ExpectQuery("FROM oauth_client").WithArgs("test-client")
+			if lookupErr != nil {
+				query.WillReturnError(lookupErr)
+			} else {
+				query.WillReturnRows(sqlmock.NewRows([]string{"id"}))
+			}
+			mock.ExpectClose()
 
-	It("should fail when secret is empty with nil exemption map", func() {
-		oauthCfg := &config.OAuth{}
-		err := authenticateConfidentialClient(nil, "any_app", "", oauthCfg, "bk-devops")
+			w := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(w)
+			c.Request = httptest.NewRequest(http.MethodPost, "/token", strings.NewReader("client_id=test-client"))
+			c.Request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			ClientAuthMiddleware(&config.Config{})(c)
+
+			assert.True(t, c.IsAborted())
+			assert.Equal(t, status, w.Code)
+			var resp pkgoauth.OAuthError
+			assert.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+			assert.Equal(t, code, resp.Code)
+			assert.NotContains(t, resp.Description, "database unavailable")
+		},
+		Entry("lookup failure",
+			errors.New("database unavailable"), http.StatusInternalServerError, pkgoauth.ErrorCodeServerError),
+		Entry("client not found", nil, http.StatusUnauthorized, pkgoauth.ErrorCodeInvalidClient),
+	)
+})
+
+var _ = Describe("authenticateConfidentialClient", func() {
+	It("should fail when secret is empty", func() {
+		err := authenticateConfidentialClient(nil, "strict_app", "")
 		assert.ErrorIs(GinkgoT(), err, pkgoauth.ErrMissingClientSecret)
 	})
 })

@@ -95,7 +95,13 @@ func NewIntrospectHandler(cfg *config.Config) gin.HandlerFunc {
 			return
 		}
 
-		c.JSON(http.StatusOK, newActiveIntrospectionResponse(token))
+		resp, err := newActiveIntrospectionResponse(ctx, token)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, oauth.NewServerError("failed to introspect token: "+err.Error()))
+			return
+		}
+
+		c.JSON(http.StatusOK, resp)
 	}
 }
 
@@ -138,7 +144,26 @@ func resolveNativeAccessToken(ctx context.Context, raw string) (types.ResolvedAc
 	return impls.GetAccessTokenByTokenHash(ctx, tokenHash)
 }
 
-func newActiveIntrospectionResponse(token types.ResolvedAccessToken) IntrospectionResponse {
+func newActiveIntrospectionResponse(
+	ctx context.Context, token types.ResolvedAccessToken,
+) (IntrospectionResponse, error) {
+	bkAppCode := token.ClientID
+	// For native tokens, only PATs use "personal" instead of a registered client_id.
+	// The extra "public" check is for external tokens: the adapter returns either
+	// "personal" or "public" as the gateway identity, neither of which needs a lookup.
+	if token.ClientID != oauth.PersonalAppCode && token.ClientID != oauth.PublicAppCode {
+		clientSpec, err := impls.GetOAuthClientFlowSpec(ctx, token.ClientID)
+		if err != nil {
+			return IntrospectionResponse{}, err
+		}
+		if clientSpec.ID == "" {
+			return newInactiveIntrospectionResponse(), nil
+		}
+		if clientSpec.IsPublic() {
+			bkAppCode = oauth.PublicAppCode
+		}
+	}
+
 	aud := token.Audience
 	if aud == nil {
 		aud = []string{}
@@ -151,9 +176,9 @@ func newActiveIntrospectionResponse(token types.ResolvedAccessToken) Introspecti
 		Exp:       token.ExpiresAt,
 		Aud:       aud,
 		ClientID:  token.ClientID,
-		BkAppCode: oauth.ResolveAppCode(token.ClientID),
+		BkAppCode: bkAppCode,
 		TenantID:  token.TenantID,
-	}
+	}, nil
 }
 
 func newInactiveIntrospectionResponse() IntrospectionResponse {

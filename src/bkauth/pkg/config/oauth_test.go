@@ -180,38 +180,63 @@ var _ = Describe("OAuth Config", func() {
 		})
 	})
 
-	Describe("IsClientSecretExempt", func() {
-		buildOAuthWithExemptions := func(exemptions []ConfidentialClientSecretExemption) *OAuth {
-			o := &OAuth{
-				ConfidentialClientSecretExemptions: exemptions,
-				secretExemptMap: make(
-					map[ConfidentialClientSecretExemption]struct{},
-					len(exemptions),
-				),
-			}
-			for _, ex := range exemptions {
-				o.secretExemptMap[ConfidentialClientSecretExemption{RealmName: ex.RealmName, ClientID: ex.ClientID}] = struct{}{}
-			}
-			return o
-		}
-
-		It("should return false when no exemptions configured", func() {
-			o := buildOAuthWithExemptions(nil)
-			assert.False(GinkgoT(), o.IsClientSecretExempt("blueking", "some_app"))
-		})
-
-		It("should return false when secretExemptMap is nil", func() {
+	Describe("ClientIDAliases", func() {
+		It("should return original clientID when no aliases configured", func() {
 			o := &OAuth{}
-			assert.False(GinkgoT(), o.IsClientSecretExempt("blueking", "some_app"))
+			assert.NoError(GinkgoT(), o.load())
+
+			assert.Equal(GinkgoT(), "old-client", o.ResolveClientIDAlias("bk-devops", "old-client"))
 		})
 
-		It("should match exact (realm, clientID)", func() {
-			o := buildOAuthWithExemptions([]ConfidentialClientSecretExemption{
-				{RealmName: "blueking", ClientID: "my_app"},
-			})
-			assert.True(GinkgoT(), o.IsClientSecretExempt("blueking", "my_app"))
-			assert.False(GinkgoT(), o.IsClientSecretExempt("bk-devops", "my_app"))
-			assert.False(GinkgoT(), o.IsClientSecretExempt("blueking", "other_app"))
+		It("should rewrite matching (realm, clientID) and leave others unchanged", func() {
+			o := &OAuth{
+				ClientIDAliases: []OAuthClientIDAlias{
+					{RealmName: "bk-devops", FromClientID: "old-client", ToClientID: "new-client"},
+				},
+			}
+			assert.NoError(GinkgoT(), o.load())
+
+			assert.Equal(GinkgoT(), "new-client", o.ResolveClientIDAlias("bk-devops", "old-client"))
+			assert.Equal(GinkgoT(), "new-client", o.ResolveClientIDAlias("bk-devops", "new-client"))
+			assert.Equal(GinkgoT(), "old-client", o.ResolveClientIDAlias("blueking", "old-client"))
+		})
+
+		DescribeTable("should reject invalid alias entries",
+			func(entries []OAuthClientIDAlias, wantErr string) {
+				o := &OAuth{ClientIDAliases: entries}
+				assert.ErrorContains(GinkgoT(), o.load(), wantErr)
+			},
+			Entry("missing realmName",
+				[]OAuthClientIDAlias{{FromClientID: "old", ToClientID: "new"}}, "required"),
+			Entry("missing fromClientID",
+				[]OAuthClientIDAlias{{RealmName: "bk-devops", ToClientID: "new"}}, "required"),
+			Entry("missing toClientID",
+				[]OAuthClientIDAlias{{RealmName: "bk-devops", FromClientID: "old"}}, "required"),
+			Entry("same from and to",
+				[]OAuthClientIDAlias{{RealmName: "bk-devops", FromClientID: "same", ToClientID: "same"}}, "must differ"),
+			Entry("conflicting targets",
+				[]OAuthClientIDAlias{
+					{RealmName: "bk-devops", FromClientID: "old", ToClientID: "new-1"},
+					{RealmName: "bk-devops", FromClientID: "old", ToClientID: "new-2"},
+				}, "conflicting targets"),
+		)
+
+		It("should load clientIDAliases from yaml config", func() {
+			path := filepath.Join(GinkgoT().TempDir(), "config.yaml")
+			content := `
+databases:
+  - {id: bkauth, host: db.example.com, name: bkauth}
+oauth:
+  clientIDAliases:
+    - realmName: "bk-devops"
+      fromClientID: "old-client"
+      toClientID: "new-client"
+`
+			assert.NoError(GinkgoT(), os.WriteFile(path, []byte(content), 0o600))
+
+			cfg, err := LoadFile(path)
+			assert.NoError(GinkgoT(), err)
+			assert.Equal(GinkgoT(), "new-client", cfg.OAuth.ResolveClientIDAlias("bk-devops", "old-client"))
 		})
 	})
 })

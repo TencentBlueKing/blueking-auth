@@ -56,11 +56,17 @@ func (c OAuthClient) TokenEndpointAuthMethod() string {
 }
 
 // OAuthClientFlowSpec holds the OAuth protocol parameters that constrain authorization flows.
-// Used by token, authorize and device_authorize handlers to validate grant types and redirect URIs.
+// Used by client auth, introspect, token, authorize and device_authorize handlers.
 type OAuthClientFlowSpec struct {
 	ID           string
+	Type         string
 	GrantTypes   []string
 	RedirectURIs []string
+}
+
+// IsPublic reports whether the client is a public client (cannot hold a secret).
+func (s OAuthClientFlowSpec) IsPublic() bool {
+	return s.Type == oauth.ClientTypePublic
 }
 
 // SupportsGrantType reports whether the client was registered with the given grant type.

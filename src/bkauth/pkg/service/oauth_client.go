@@ -37,7 +37,6 @@ const OAuthClientSVC = "OAuthClientSVC"
 type OAuthClientService interface {
 	DynamicRegister(ctx context.Context, input types.OAuthClientDynamicRegistrationInput) (types.OAuthClient, error)
 	Get(ctx context.Context, clientID string) (types.OAuthClient, error)
-	Exists(ctx context.Context, clientID string) (bool, error)
 	GetFlowSpec(ctx context.Context, clientID string) (types.OAuthClientFlowSpec, error)
 	GetProfile(ctx context.Context, clientID string) (types.OAuthClientProfile, error)
 }
@@ -103,17 +102,6 @@ func (s *oauthClientService) Get(ctx context.Context, clientID string) (types.OA
 	return s.convertToTypes(daoClient)
 }
 
-// Exists reports whether a client with the given ID is registered.
-func (s *oauthClientService) Exists(ctx context.Context, clientID string) (bool, error) {
-	errorWrapf := errorx.NewLayerFunctionErrorWrapf(OAuthClientSVC, "Exists")
-
-	exists, err := s.manager.Exists(ctx, clientID)
-	if err != nil {
-		return false, errorWrapf(err, "manager.Exists clientID=`%s` fail", clientID)
-	}
-	return exists, nil
-}
-
 // GetFlowSpec retrieves the OAuth protocol parameters for authorization flow validation.
 // Returns a zero-value OAuthClientFlowSpec (ID == "") with nil error when the client does not exist.
 func (s *oauthClientService) GetFlowSpec(ctx context.Context, clientID string) (types.OAuthClientFlowSpec, error) {
@@ -135,6 +123,7 @@ func (s *oauthClientService) GetFlowSpec(ctx context.Context, clientID string) (
 
 	return types.OAuthClientFlowSpec{
 		ID:           daoGrants.ID,
+		Type:         daoGrants.Type,
 		GrantTypes:   strings.Split(daoGrants.GrantTypes, ","),
 		RedirectURIs: redirectURIs,
 	}, nil

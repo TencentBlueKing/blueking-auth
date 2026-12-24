@@ -126,6 +126,8 @@ func checkExternalTokenContract(ctx context.Context, realm oauth.Realm, resp tok
 	switch {
 	case resp.ClientID == "":
 		return violation("client_id is empty")
+	case resp.ClientID != oauth.PersonalAppCode && resp.ClientID != oauth.PublicAppCode:
+		return violation("external client_id must be personal or public")
 	case resp.Sub == "":
 		return violation("sub is empty")
 	case resp.Username == "":

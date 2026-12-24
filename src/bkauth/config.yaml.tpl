@@ -70,11 +70,12 @@ oauth:
     #   appCode: "bk_devops_gateway"
     # - realmName: "*"
     #   appCode: "bk_super_app"
-  # confidentialClientSecretExemptions:
-  #   - realmName: "*"
-  #     clientID: "bk_my_desktop_app"
-  #   - realmName: "blueking"
-  #     clientID: "bk_another_app"
+  # Deprecated: temporary per-realm client_id aliases for retiring legacy clients.
+  # Remove this section once legacy clients finish upgrading.
+  # clientIDAliases:
+  #   - realmName: "bk-devops"
+  #     fromClientID: "old-client"
+  #     toClientID: "new-client"
   # tokenTTLOverrides:
   #   - realmName: "blueking"
   #     clientID: "*"

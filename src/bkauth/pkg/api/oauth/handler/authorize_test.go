@@ -45,6 +45,7 @@ var _ = Describe("AuthorizeRequest.Validate", func() {
 
 	validFlowSpec := types.OAuthClientFlowSpec{
 		ID:           "test-client",
+		Type:         oauth.ClientTypeConfidential,
 		GrantTypes:   []string{oauth.GrantTypeAuthorizationCode},
 		RedirectURIs: []string{"https://example.com/callback"},
 	}
@@ -182,9 +183,10 @@ var _ = Describe("AuthorizeRequest.Validate", func() {
 	})
 
 	It("should accept empty state for public client", func() {
-		publicClientID := "dcr_abc123def456"
+		publicClientID := "bk-preci-cli"
 		publicFlowSpec := types.OAuthClientFlowSpec{
 			ID:           publicClientID,
+			Type:         oauth.ClientTypePublic,
 			GrantTypes:   []string{oauth.GrantTypeAuthorizationCode},
 			RedirectURIs: []string{"https://example.com/callback"},
 		}
@@ -242,9 +244,10 @@ var _ = Describe("AuthorizeRequest.Validate", func() {
 	})
 
 	DescribeTable("should require explicit S256 for public clients",
-		func(method string) {
+		func(clientID, method string) {
 			spec := validFlowSpec
-			spec.ID = "dcr_abc123"
+			spec.ID = clientID
+			spec.Type = oauth.ClientTypePublic
 			clientSvc.EXPECT().GetFlowSpec(gomock.Any(), spec.ID).Return(spec, nil)
 			validReq.ClientID = spec.ID
 			validReq.CodeChallengeMethod = method
@@ -257,9 +260,10 @@ var _ = Describe("AuthorizeRequest.Validate", func() {
 			Expect(oauthErr.Code).To(Equal(oauth.ErrorCodeInvalidRequest))
 			Expect(oauthErr.Description).To(ContainSubstring("code_challenge_method"))
 		},
-		Entry("plain", oauth.CodeChallengeMethodPlain),
-		Entry("missing method", ""),
-		Entry("incorrect case", "s256"),
+		Entry("plain (DCR)", "dcr_abc123", oauth.CodeChallengeMethodPlain),
+		Entry("missing method (DCR)", "dcr_abc123", ""),
+		Entry("incorrect case (DCR)", "dcr_abc123", "s256"),
+		Entry("plain (non-DCR public)", "bk-preci-cli", oauth.CodeChallengeMethodPlain),
 	)
 
 	It("should accept plain code_challenge_method for a confidential client", func() {
@@ -318,9 +322,10 @@ var _ = Describe("AuthorizeRequest.Validate", func() {
 	})
 
 	DescribeTable("should reject wildcard resources for public clients",
-		func(resources []string) {
+		func(clientID string, resources []string) {
 			spec := validFlowSpec
-			spec.ID = "dcr_abc123"
+			spec.ID = clientID
+			spec.Type = oauth.ClientTypePublic
 			clientSvc.EXPECT().GetFlowSpec(gomock.Any(), spec.ID).Return(spec, nil)
 			validReq.ClientID = spec.ID
 			validReq.Resources = resources
@@ -333,11 +338,12 @@ var _ = Describe("AuthorizeRequest.Validate", func() {
 			Expect(oauthErr.Code).To(Equal(oauth.ErrorCodeInvalidTarget))
 			Expect(oauthErr.Description).To(ContainSubstring("wildcard"))
 		},
-		Entry("all MCP servers", []string{"mcp:*"}),
-		Entry("MCP wildcard URL", []string{"https://bk.example.com/mcp-servers/*/sse"}),
-		Entry("all APIs of one gateway", []string{"gateway:bk-paas/api:*"}),
-		Entry("all APIs of all gateways", []string{"gateway:*/api:*"}),
-		Entry("mixed concrete and wildcard", []string{"mcp:s1", "gateway:bk-paas/api:*"}),
+		Entry("all MCP servers", "dcr_abc123", []string{"mcp:*"}),
+		Entry("MCP wildcard URL", "dcr_abc123", []string{"https://bk.example.com/mcp-servers/*/sse"}),
+		Entry("all APIs of one gateway", "dcr_abc123", []string{"gateway:bk-paas/api:*"}),
+		Entry("all APIs of all gateways", "dcr_abc123", []string{"gateway:*/api:*"}),
+		Entry("mixed concrete and wildcard", "dcr_abc123", []string{"mcp:s1", "gateway:bk-paas/api:*"}),
+		Entry("non-DCR public client with wildcard", "bk-preci-cli", []string{"mcp:*"}),
 	)
 
 	It("should accept wildcard resources for confidential clients", func() {
