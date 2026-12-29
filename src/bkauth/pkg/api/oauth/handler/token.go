@@ -102,7 +102,7 @@ func NewTokenHandler(cfg *config.Config) gin.HandlerFunc {
 		case oauth.GrantTypeClientCredentials:
 			handleClientCredentialsGrant(c, cfg, req)
 		case oauth.GrantTypeAuthorizationCode:
-			handleAuthorizationCodeGrant(c, cfg, req, flowSpec.Type)
+			handleAuthorizationCodeGrant(c, cfg, req, flowSpec)
 		case oauth.GrantTypeRefreshToken:
 			handleRefreshTokenGrant(c, cfg, req)
 		case oauth.GrantTypeDeviceCode:
@@ -133,7 +133,9 @@ func makeTokenResponse(pair types.TokenPair) TokenResponse {
 	}
 }
 
-func handleAuthorizationCodeGrant(c *gin.Context, cfg *config.Config, req TokenRequest, clientType string) {
+func handleAuthorizationCodeGrant(
+	c *gin.Context, cfg *config.Config, req TokenRequest, client types.OAuthClientFlowSpec,
+) {
 	ctx := c.Request.Context()
 	clientID := util.GetClientID(c)
 	if req.Code == "" {
@@ -163,8 +165,7 @@ func handleAuthorizationCodeGrant(c *gin.Context, cfg *config.Config, req TokenR
 		ctx,
 		realmName,
 		req.Code,
-		clientID,
-		clientType,
+		client,
 		req.RedirectURI,
 		req.CodeVerifier,
 	)

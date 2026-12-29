@@ -266,14 +266,22 @@ var _ = Describe("AuthorizeRequest.Validate", func() {
 		Entry("plain (non-DCR public)", "bk-preci-cli", oauth.CodeChallengeMethodPlain),
 	)
 
-	It("should accept plain code_challenge_method for a confidential client", func() {
+	It("should reject plain code_challenge_method for a confidential client", func() {
 		clientSvc.EXPECT().GetFlowSpec(gomock.Any(), "test-client").Return(validFlowSpec, nil)
 		validReq.CodeChallengeMethod = oauth.CodeChallengeMethodPlain
 
 		canRedirect, err := validReq.Validate(c, clientSvc)
 
 		Expect(canRedirect).To(BeTrue())
+		Expect(err).To(HaveOccurred())
+	})
+
+	It("uses the registered client ID for the consent session", func() {
+		validReq.ClientID = "TEST-CLIENT"
+		clientSvc.EXPECT().GetFlowSpec(gomock.Any(), validReq.ClientID).Return(validFlowSpec, nil)
+		_, err := validReq.Validate(c, clientSvc)
 		Expect(err).NotTo(HaveOccurred())
+		Expect(validReq.ClientID).To(Equal(validFlowSpec.ID))
 	})
 
 	It("should reject empty resource", func() {

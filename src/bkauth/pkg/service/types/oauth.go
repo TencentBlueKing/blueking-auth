@@ -19,6 +19,7 @@
 package types
 
 import (
+	"slices"
 	"time"
 
 	"bkauth/pkg/oauth"
@@ -67,6 +68,15 @@ type OAuthClientFlowSpec struct {
 // IsPublic reports whether the client is a public client (cannot hold a secret).
 func (s OAuthClientFlowSpec) IsPublic() bool {
 	return s.Type == oauth.ClientTypePublic
+}
+
+// AllowsRedirectURI reserves the loopback port exception for native clients.
+func (s OAuthClientFlowSpec) AllowsRedirectURI(uri string) bool {
+	if s.IsPublic() {
+		return oauth.MatchRegisteredRedirectURI(s.RedirectURIs, uri)
+	}
+	return s.Type == oauth.ClientTypeConfidential && oauth.ValidateSaaSRedirectURI(uri) == nil &&
+		slices.Contains(s.RedirectURIs, uri)
 }
 
 // SupportsGrantType checks the registered grants and protocol restrictions.

@@ -165,6 +165,22 @@ func MatchRegisteredRedirectURI(registeredURIs []string, requestURI string) bool
 	return false
 }
 
+// ValidateSaaSRedirectURI is for server-side callbacks, not native clients.
+// In particular, a loopback port must never be substituted for a registered port.
+func ValidateSaaSRedirectURI(raw string) error {
+	if len(raw) > MaxDCRRedirectURILength {
+		return errors.New("redirect_uri is too long")
+	}
+	u, scheme, err := parseBaseRedirectURI(raw)
+	if err != nil {
+		return err
+	}
+	if scheme != "https" || u.Hostname() == "" || strings.Contains(u.Hostname(), "*") {
+		return errors.New("an absolute HTTPS callback with a specific host is required")
+	}
+	return validateHostPort(u.Host)
+}
+
 // NewDCRRedirectURIPolicy compiles the configured DCR redirect URI allowlists.
 // Valid entries are compiled into the returned policy; invalid entries are
 // dropped (fail-closed) and reported in the returned error slice so callers

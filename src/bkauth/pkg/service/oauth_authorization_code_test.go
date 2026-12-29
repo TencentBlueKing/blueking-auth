@@ -67,12 +67,15 @@ var _ = Describe("oauthAuthorizationCodeService", func() {
 	})
 
 	Describe("ValidateAndConsume", func() {
+		client := types.OAuthClientFlowSpec{
+			ID: "client-1", Type: oauth.ClientTypeConfidential, RedirectURIs: []string{"https://example.com/callback"},
+		}
 		It("should reject when code does not exist", func() {
 			mockManager.EXPECT().Get(gomock.Any(), "nonexistent").
 				Return(dao.OAuthAuthorizationCode{}, nil)
 
 			_, err := svc.ValidateAndConsume(
-				context.Background(), "blueking", "nonexistent", "client-1", oauth.ClientTypeConfidential,
+				context.Background(), "blueking", "nonexistent", client,
 				"https://example.com/callback", "",
 			)
 
@@ -85,7 +88,7 @@ var _ = Describe("oauthAuthorizationCodeService", func() {
 			mockManager.EXPECT().Get(gomock.Any(), "code-1").Return(code, nil)
 
 			_, err := svc.ValidateAndConsume(
-				context.Background(), "blueking", "code-1", "client-1", oauth.ClientTypeConfidential,
+				context.Background(), "blueking", "code-1", client,
 				"https://example.com/callback", "",
 			)
 
@@ -98,7 +101,7 @@ var _ = Describe("oauthAuthorizationCodeService", func() {
 			mockManager.EXPECT().Get(gomock.Any(), "code-1").Return(code, nil)
 
 			_, err := svc.ValidateAndConsume(
-				context.Background(), "blueking", "code-1", "client-1", oauth.ClientTypeConfidential,
+				context.Background(), "blueking", "code-1", client,
 				"https://example.com/callback", "",
 			)
 
@@ -109,7 +112,7 @@ var _ = Describe("oauthAuthorizationCodeService", func() {
 			mockManager.EXPECT().Get(gomock.Any(), "code-1").Return(newValidAuthCode(), nil)
 
 			_, err := svc.ValidateAndConsume(
-				context.Background(), "bk-devops", "code-1", "client-1", oauth.ClientTypeConfidential,
+				context.Background(), "bk-devops", "code-1", client,
 				"https://example.com/callback", "",
 			)
 
@@ -119,8 +122,10 @@ var _ = Describe("oauthAuthorizationCodeService", func() {
 		It("should reject when client_id does not match", func() {
 			mockManager.EXPECT().Get(gomock.Any(), "code-1").Return(newValidAuthCode(), nil)
 
+			other := client
+			other.ID = "wrong-client"
 			_, err := svc.ValidateAndConsume(
-				context.Background(), "blueking", "code-1", "wrong-client", oauth.ClientTypeConfidential,
+				context.Background(), "blueking", "code-1", other,
 				"https://example.com/callback", "",
 			)
 
@@ -131,7 +136,7 @@ var _ = Describe("oauthAuthorizationCodeService", func() {
 			mockManager.EXPECT().Get(gomock.Any(), "code-1").Return(newValidAuthCode(), nil)
 
 			_, err := svc.ValidateAndConsume(
-				context.Background(), "blueking", "code-1", "client-1", oauth.ClientTypeConfidential,
+				context.Background(), "blueking", "code-1", client,
 				"https://evil.com/callback", "",
 			)
 
@@ -151,8 +156,7 @@ var _ = Describe("oauthAuthorizationCodeService", func() {
 				context.Background(),
 				"blueking",
 				"code-1",
-				"client-1",
-				oauth.ClientTypeConfidential,
+				client,
 				"https://example.com/callback",
 				"wrong-verifier",
 			)
@@ -168,8 +172,10 @@ var _ = Describe("oauthAuthorizationCodeService", func() {
 				code.CodeChallengeMethod = method
 				mockManager.EXPECT().Get(gomock.Any(), code.Code).Return(code, nil)
 
+				spec := client
+				spec.ID, spec.Type = clientID, oauth.ClientTypePublic
 				_, err := svc.ValidateAndConsume(
-					context.Background(), code.RealmName, code.Code, code.ClientID, oauth.ClientTypePublic,
+					context.Background(), code.RealmName, code.Code, spec,
 					code.RedirectURI, "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
 				)
 
@@ -193,8 +199,10 @@ var _ = Describe("oauthAuthorizationCodeService", func() {
 			mockManager.EXPECT().Get(gomock.Any(), "code-1").Return(code, nil)
 			mockManager.EXPECT().MarkAsUsed(gomock.Any(), "code-1").Return(int64(1), nil)
 
+			spec := client
+			spec.ID, spec.Type = clientID, clientType
 			result, err := svc.ValidateAndConsume(
-				context.Background(), "blueking", "code-1", clientID, clientType,
+				context.Background(), "blueking", "code-1", spec,
 				"https://example.com/callback", verifier,
 			)
 
@@ -209,31 +217,37 @@ var _ = Describe("oauthAuthorizationCodeService", func() {
 		)
 
 		It("should return authorization code used when atomic mark loses the race", func() {
-			mockManager.EXPECT().Get(gomock.Any(), "code-1").Return(newValidAuthCode(), nil)
+			code := newValidAuthCode()
+			code.CodeChallenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+			code.CodeChallengeMethod = oauth.CodeChallengeMethodS256
+			mockManager.EXPECT().Get(gomock.Any(), "code-1").Return(code, nil)
 			mockManager.EXPECT().MarkAsUsed(gomock.Any(), "code-1").Return(int64(0), nil)
 
 			_, err := svc.ValidateAndConsume(
-				context.Background(), "blueking", "code-1", "client-1", oauth.ClientTypeConfidential,
-				"https://example.com/callback", "",
+				context.Background(), "blueking", "code-1", client,
+				"https://example.com/callback", "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
 			)
 
 			assert.ErrorIs(GinkgoT(), err, oauth.ErrAuthorizationCodeUsed)
 		})
 
-		It("should succeed without PKCE when code_challenge is empty", func() {
+		It("rejects a removed callback before consuming the code", func() {
 			mockManager.EXPECT().Get(gomock.Any(), "code-1").Return(newValidAuthCode(), nil)
-			mockManager.EXPECT().MarkAsUsed(gomock.Any(), "code-1").Return(int64(1), nil)
-
-			result, err := svc.ValidateAndConsume(
-				context.Background(), "blueking", "code-1", "client-1", oauth.ClientTypeConfidential,
-				"https://example.com/callback", "",
+			spec := client
+			spec.RedirectURIs = []string{"https://example.com/new"}
+			_, err := svc.ValidateAndConsume(
+				context.Background(), "blueking", "code-1", spec, "https://example.com/callback", "verifier",
 			)
-
-			assert.NoError(GinkgoT(), err)
-			assert.Equal(GinkgoT(), "user-sub-1", result.Sub)
-			assert.Equal(GinkgoT(), "admin", result.Username)
-			assert.Equal(GinkgoT(), []string{"aud-1"}, result.Audience)
+			assert.ErrorIs(GinkgoT(), err, oauth.ErrRedirectURIMismatch)
 		})
+
+		DescribeTable("requires explicit S256 for confidential clients", func(challenge, method string) {
+			code := newValidAuthCode()
+			code.CodeChallenge, code.CodeChallengeMethod = challenge, method
+			mockManager.EXPECT().Get(gomock.Any(), code.Code).Return(code, nil)
+			_, err := svc.ValidateAndConsume(context.Background(), code.RealmName, code.Code, client, code.RedirectURI, "v")
+			assert.ErrorIs(GinkgoT(), err, oauth.ErrInvalidCodeVerifier)
+		}, Entry("missing", "", ""), Entry("plain", "v", "plain"))
 	})
 })
 
