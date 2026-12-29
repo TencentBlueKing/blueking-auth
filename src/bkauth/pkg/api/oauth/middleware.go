@@ -23,9 +23,11 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
 
 	"bkauth/pkg/cache/impls"
 	"bkauth/pkg/config"
+	"bkauth/pkg/logging"
 	pkgoauth "bkauth/pkg/oauth"
 	"bkauth/pkg/util"
 )
@@ -101,7 +103,10 @@ func ClientAuthMiddleware(cfg *config.Config) gin.HandlerFunc {
 		}
 
 		if !clientSpec.IsPublic() {
-			if authErr := authenticateConfidentialClient(ctx, clientID, clientSecret); authErr != nil {
+			if authErr := authenticateConfidentialClient(ctx, clientSpec.ID, clientSecret); authErr != nil {
+				if hasBasicAuth {
+					c.Header("WWW-Authenticate", `Basic realm="oauth"`)
+				}
 				c.AbortWithStatusJSON(http.StatusUnauthorized, pkgoauth.OAuthError{
 					Code:        "invalid_client",
 					Description: "Client authentication failed",
@@ -110,7 +115,7 @@ func ClientAuthMiddleware(cfg *config.Config) gin.HandlerFunc {
 			}
 		}
 
-		util.SetClientID(c, clientID)
+		util.SetClientID(c, clientSpec.ID)
 		c.Next()
 	}
 }
@@ -173,12 +178,15 @@ func authenticateConfidentialClient(ctx context.Context, clientID, clientSecret 
 		return pkgoauth.ErrMissingClientSecret
 	}
 
-	// TODO: decide between impls.VerifyAccessKey (redis-backed, access_key table)
-	//  vs impls.VerifyAccessApp (in-memory, app cache). VerifyAccessKey checks the
-	//  dedicated access_key secret; VerifyAccessApp checks the app-level secret from
-	//  the in-memory app cache. Need to clarify which credential the OAuth client
-	//  should present here.
-	if !impls.VerifyAccessApp(ctx, clientID, clientSecret) {
+	// OAuth clients must present a currently enabled key, not a platform
+	// caller's long-lived local authentication cache entry.
+	ok, err := impls.VerifyAccessKey(ctx, clientID, clientSecret)
+	if err != nil {
+		logging.GetSystemLogger().Error("failed to verify OAuth client credentials",
+			zap.String("client_id", clientID), zap.Error(err))
+		return err
+	}
+	if !ok {
 		return pkgoauth.ErrInvalidClientSecret
 	}
 	return nil

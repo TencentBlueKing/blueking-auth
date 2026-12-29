@@ -58,6 +58,7 @@ var _ = Describe("renderMetadata", func() {
 		Expect(m.GrantTypesSupported).To(Equal([]string{
 			oauth.GrantTypeAuthorizationCode,
 			oauth.GrantTypeRefreshToken,
+			oauth.GrantTypeClientCredentials,
 		}))
 		Expect(m.CodeChallengeMethodsSupported).To(Equal([]string{oauth.CodeChallengeMethodS256}))
 		Expect(m.TokenEndpointAuthMethodsSupported).To(Equal([]string{

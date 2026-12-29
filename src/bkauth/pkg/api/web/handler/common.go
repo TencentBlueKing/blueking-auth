@@ -24,7 +24,6 @@ import (
 
 	"bkauth/pkg/cache/impls"
 	"bkauth/pkg/oauth"
-	"bkauth/pkg/util"
 )
 
 var errTenantMismatch = errors.New("user tenant does not match client tenant")
@@ -47,10 +46,7 @@ func checkUserClientTenant(ctx context.Context, clientID, userTenantID string) e
 		return err
 	}
 
-	if app.TenantMode == util.TenantModeGlobal {
-		return nil
-	}
-	if app.TenantID != userTenantID {
+	if !app.AllowsTenant(userTenantID) {
 		return errTenantMismatch
 	}
 	return nil

@@ -56,6 +56,21 @@ func (mr *MockOAuthTokenServiceMockRecorder) GetAccessTokenByTokenHash(ctx, toke
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetAccessTokenByTokenHash", reflect.TypeOf((*MockOAuthTokenService)(nil).GetAccessTokenByTokenHash), ctx, tokenHash)
 }
 
+// IssueTokenForClientCredentials mocks base method.
+func (m *MockOAuthTokenService) IssueTokenForClientCredentials(ctx context.Context, realmName, clientID, tenantID string, audience []string, ttl int64) (types.ApplicationAccessToken, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "IssueTokenForClientCredentials", ctx, realmName, clientID, tenantID, audience, ttl)
+	ret0, _ := ret[0].(types.ApplicationAccessToken)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// IssueTokenForClientCredentials indicates an expected call of IssueTokenForClientCredentials.
+func (mr *MockOAuthTokenServiceMockRecorder) IssueTokenForClientCredentials(ctx, realmName, clientID, tenantID, audience, ttl any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "IssueTokenForClientCredentials", reflect.TypeOf((*MockOAuthTokenService)(nil).IssueTokenForClientCredentials), ctx, realmName, clientID, tenantID, audience, ttl)
+}
+
 // IssueTokensForAuthorizationCode mocks base method.
 func (m *MockOAuthTokenService) IssueTokensForAuthorizationCode(ctx context.Context, realmName, clientID, tenantID, sub, username string, audience []string, policy types.TokenIssuancePolicy) (types.TokenPair, error) {
 	m.ctrl.T.Helper()

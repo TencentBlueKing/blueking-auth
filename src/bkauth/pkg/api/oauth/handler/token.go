@@ -39,13 +39,10 @@ import (
 //   - authorization_code: Code, RedirectURI, CodeVerifier (required)
 //   - refresh_token:      RefreshToken (required)
 //   - device_code:        DeviceCode (required)
+//   - client_credentials: Resources (repeatable, defaults to realm wildcards when available)
 type TokenRequest struct {
-	GrantType string `form:"grant_type" binding:"required"`
-	ClientID  string `form:"client_id" binding:"required"`
-
-	// client_secret is optional; required only for confidential clients,
-	// validated by ClientAuthMiddleware.
-	ClientSecret string `form:"client_secret"`
+	GrantType string   `form:"grant_type" binding:"required"`
+	Resources []string `form:"resource"`
 
 	// authorization_code
 	Code         string `form:"code"`
@@ -97,7 +94,13 @@ func NewTokenHandler(cfg *config.Config) gin.HandlerFunc {
 			return
 		}
 
+		// RFC 6749 §5.1 requires both headers on token responses for every grant type
+		// to prevent HTTP caches from storing credentials. Keep Pragma for HTTP/1.0.
+		c.Header("Cache-Control", "no-store")
+		c.Header("Pragma", "no-cache")
 		switch req.GrantType {
+		case oauth.GrantTypeClientCredentials:
+			handleClientCredentialsGrant(c, cfg, req)
 		case oauth.GrantTypeAuthorizationCode:
 			handleAuthorizationCodeGrant(c, cfg, req, flowSpec.Type)
 		case oauth.GrantTypeRefreshToken:

@@ -21,6 +21,7 @@ package oauth
 const (
 	// Grant types (RFC 6749, RFC 8628)
 	GrantTypeAuthorizationCode = "authorization_code"
+	GrantTypeClientCredentials = "client_credentials"
 	GrantTypeRefreshToken      = "refresh_token"
 	GrantTypeDeviceCode        = "urn:ietf:params:oauth:grant-type:device_code"
 

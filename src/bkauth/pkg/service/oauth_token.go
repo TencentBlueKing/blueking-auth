@@ -23,6 +23,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/jmoiron/sqlx"
@@ -34,10 +35,15 @@ import (
 	"bkauth/pkg/service/types"
 )
 
-const OAuthTokenSVC = "OAuthTokenSVC"
+const (
+	OAuthTokenSVC = "OAuthTokenSVC"
+)
 
 // OAuthTokenService defines the interface for OAuth token operations.
 type OAuthTokenService interface {
+	IssueTokenForClientCredentials(
+		ctx context.Context, realmName, clientID, tenantID string, audience []string, ttl int64,
+	) (types.ApplicationAccessToken, error)
 	IssueTokensForAuthorizationCode(
 		ctx context.Context, realmName, clientID, tenantID, sub, username string,
 		audience []string, policy types.TokenIssuancePolicy,
@@ -67,14 +73,6 @@ type oauthTokenService struct {
 	refreshTokenManager dao.OAuthRefreshTokenManager
 }
 
-// NewOAuthTokenService creates a new OAuthTokenService.
-func NewOAuthTokenService() OAuthTokenService {
-	return &oauthTokenService{
-		accessTokenManager:  dao.NewOAuthAccessTokenManager(),
-		refreshTokenManager: dao.NewOAuthRefreshTokenManager(),
-	}
-}
-
 // preparedTokenPair holds pre-generated random material and DAO structs for a
 // token pair, ready to be persisted inside a caller-provided transaction.
 // Separating preparation (pure CPU, no DB) from persistence (DB writes) lets
@@ -86,6 +84,68 @@ type preparedTokenPair struct {
 
 	daoAccessToken  dao.OAuthAccessToken
 	daoRefreshToken dao.OAuthRefreshToken
+}
+
+// NewOAuthTokenService creates a new OAuthTokenService.
+func NewOAuthTokenService() OAuthTokenService {
+	return &oauthTokenService{
+		accessTokenManager:  dao.NewOAuthAccessTokenManager(),
+		refreshTokenManager: dao.NewOAuthRefreshTokenManager(),
+	}
+}
+
+func prepareAccessToken(
+	raw, realmName, grantID, clientID, tenantID, sub, username string, audience []string, ttl int64,
+) (dao.OAuthAccessToken, error) {
+	encoded, err := json.Marshal(audience)
+	if err != nil {
+		return dao.OAuthAccessToken{}, err
+	}
+	return dao.OAuthAccessToken{
+		JTI:       oauth.GenerateJTI(),
+		TokenHash: oauth.HashToken(raw),
+		TokenMask: oauth.MaskToken(raw),
+		GrantID:   grantID,
+		ClientID:  clientID,
+		RealmName: realmName,
+		TenantID:  tenantID,
+		Sub:       sub,
+		Username:  username,
+		Audience:  string(encoded),
+		ExpiresAt: time.Now().UTC().Add(time.Duration(ttl) * time.Second),
+	}, nil
+}
+
+// IssueTokenForClientCredentials creates an independent grant on every
+// request. No refresh token or user session participates in this grant.
+func (s *oauthTokenService) IssueTokenForClientCredentials(
+	ctx context.Context, realmName, clientID, tenantID string, audience []string, ttl int64,
+) (types.ApplicationAccessToken, error) {
+	var empty types.ApplicationAccessToken
+	if clientID == "" || tenantID == "" || realmName == "" || len(audience) == 0 || ttl <= 0 {
+		return empty, errors.New("invalid application token parameters")
+	}
+	raw, err := oauth.GenerateServiceToken()
+	if err != nil {
+		return empty, err
+	}
+	at, err := prepareAccessToken(raw, realmName, oauth.GenerateGrantID(), clientID, tenantID, clientID, "", audience, ttl)
+	if err != nil {
+		return empty, err
+	}
+
+	tx, err := database.GenerateDefaultDBTx(ctx)
+	if err != nil {
+		return empty, err
+	}
+	defer database.RollBackWithLog(tx)
+	if _, err = s.accessTokenManager.CreateWithTx(ctx, tx, at); err != nil {
+		return empty, err
+	}
+	if err = tx.Commit(); err != nil {
+		return empty, err
+	}
+	return types.ApplicationAccessToken{AccessToken: raw, ExpiresIn: ttl}, nil
 }
 
 // prepareTokenPair generates all random material and builds DAO structs for
@@ -102,16 +162,18 @@ func (s *oauthTokenService) prepareTokenPair(
 	refreshTokenExpiresAt time.Time,
 	policy types.TokenIssuancePolicy,
 ) (preparedTokenPair, error) {
-	now := time.Now()
+	if sub == "" || username == "" {
+		return preparedTokenPair{}, errors.New("delegated tokens require a user identity")
+	}
 
 	accessToken, err := oauth.GenerateAccessToken()
 	if err != nil {
 		return preparedTokenPair{}, err
 	}
 
-	jti := oauth.GenerateJTI()
-
-	audienceJSON, err := json.Marshal(audience)
+	at, err := prepareAccessToken(
+		accessToken, realmName, grantID, clientID, tenantID, sub, username, audience, policy.AccessTokenTTL,
+	)
 	if err != nil {
 		return preparedTokenPair{}, err
 	}
@@ -122,23 +184,10 @@ func (s *oauthTokenService) prepareTokenPair(
 	}
 
 	return preparedTokenPair{
-		accessToken:  accessToken,
-		refreshToken: refreshToken,
-		expiresIn:    policy.AccessTokenTTL,
-		daoAccessToken: dao.OAuthAccessToken{
-			JTI:       jti,
-			TokenHash: oauth.HashToken(accessToken),
-			TokenMask: oauth.MaskToken(accessToken),
-			GrantID:   grantID,
-			ClientID:  clientID,
-			RealmName: realmName,
-			TenantID:  tenantID,
-			Sub:       sub,
-			Username:  username,
-			Audience:  string(audienceJSON),
-			ExpiresAt: now.Add(time.Duration(policy.AccessTokenTTL) * time.Second),
-			Revoked:   false,
-		},
+		accessToken:    accessToken,
+		refreshToken:   refreshToken,
+		expiresIn:      policy.AccessTokenTTL,
+		daoAccessToken: at,
 		daoRefreshToken: dao.OAuthRefreshToken{
 			TokenHash:     oauth.HashToken(refreshToken),
 			TokenMask:     oauth.MaskToken(refreshToken),
@@ -148,7 +197,7 @@ func (s *oauthTokenService) prepareTokenPair(
 			TenantID:      tenantID,
 			Sub:           sub,
 			Username:      username,
-			Audience:      string(audienceJSON),
+			Audience:      at.Audience,
 			ExpiresAt:     refreshTokenExpiresAt,
 			Revoked:       false,
 			RotationCount: rotationCount,

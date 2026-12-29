@@ -59,6 +59,17 @@ var _ = Describe("ResolvedAccessToken", func() {
 
 var _ = Describe("OAuthClientFlowSpec", func() {
 	Describe("SupportsGrantType", func() {
+		DescribeTable("requires both a confidential client and a registered client credentials grant",
+			func(clientType string, grants []string, want bool) {
+				spec := OAuthClientFlowSpec{Type: clientType, GrantTypes: grants}
+				assert.Equal(GinkgoT(), want, spec.SupportsGrantType(oauth.GrantTypeClientCredentials))
+			},
+			Entry("registered", oauth.ClientTypeConfidential, []string{oauth.GrantTypeClientCredentials}, true),
+			Entry("not registered", oauth.ClientTypeConfidential, []string{oauth.GrantTypeAuthorizationCode}, false),
+			Entry("public", oauth.ClientTypePublic, []string{oauth.GrantTypeClientCredentials}, false),
+			Entry("missing type", "", []string{oauth.GrantTypeClientCredentials}, false),
+		)
+
 		It("should honor registered grants for legacy DCR clients", func() {
 			spec := OAuthClientFlowSpec{
 				ID:         "dcr_abc123",
