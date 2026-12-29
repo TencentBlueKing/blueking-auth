@@ -27,6 +27,7 @@ import (
 	"bkauth/pkg/oauth"
 	"bkauth/pkg/realm/blueking"
 	"bkauth/pkg/realm/devops"
+	"bkauth/pkg/realm/gpu"
 )
 
 func TestHandler(t *testing.T) {
@@ -37,4 +38,5 @@ func TestHandler(t *testing.T) {
 var _ = BeforeSuite(func() {
 	oauth.RegisterRealm(blueking.New())
 	oauth.RegisterRealm(devops.New())
+	oauth.RegisterRealm(gpu.New())
 })

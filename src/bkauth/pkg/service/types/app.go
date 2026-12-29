@@ -18,10 +18,18 @@
 
 package types
 
+import "bkauth/pkg/util"
+
 type App struct {
 	Code        string `json:"bk_app_code"`
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	TenantMode  string `json:"bk_tenant_mode"`
 	TenantID    string `json:"bk_tenant_id"`
+}
+
+// AllowsTenant checks a resolved tenant, not an optional request header.
+func (a App) AllowsTenant(tenantID string) bool {
+	return tenantID != "" && (a.TenantMode == util.TenantModeGlobal ||
+		(a.TenantMode == util.TenantModeSingle && a.TenantID == tenantID))
 }

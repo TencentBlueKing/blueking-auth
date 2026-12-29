@@ -19,6 +19,7 @@
 package types
 
 import (
+	"slices"
 	"time"
 
 	"bkauth/pkg/oauth"
@@ -69,8 +70,22 @@ func (s OAuthClientFlowSpec) IsPublic() bool {
 	return s.Type == oauth.ClientTypePublic
 }
 
-// SupportsGrantType reports whether the client was registered with the given grant type.
+// AllowsRedirectURI reserves the loopback port exception for native clients.
+func (s OAuthClientFlowSpec) AllowsRedirectURI(uri string) bool {
+	if s.IsPublic() {
+		return oauth.MatchRegisteredRedirectURI(s.RedirectURIs, uri)
+	}
+	return s.Type == oauth.ClientTypeConfidential && oauth.ValidateSaaSRedirectURI(uri) == nil &&
+		slices.Contains(s.RedirectURIs, uri)
+}
+
+// SupportsGrantType checks the registered grants and protocol restrictions.
 func (s OAuthClientFlowSpec) SupportsGrantType(grantType string) bool {
+	// RFC 6749 §4.4 restricts client credentials to confidential clients,
+	// even if a public client was mistakenly registered with this grant.
+	if grantType == oauth.GrantTypeClientCredentials && s.Type != oauth.ClientTypeConfidential {
+		return false
+	}
 	for _, gt := range s.GrantTypes {
 		if gt == grantType {
 			return true
@@ -142,6 +157,12 @@ func (t ResolvedAccessToken) IsActive() bool {
 type TokenIssuancePolicy struct {
 	AccessTokenTTL  int64
 	RefreshTokenTTL int64
+}
+
+// ApplicationAccessToken has no user session or refresh token.
+type ApplicationAccessToken struct {
+	AccessToken string
+	ExpiresIn   int64
 }
 
 // TokenPair represents an access token and refresh token pair.

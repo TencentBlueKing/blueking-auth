@@ -95,8 +95,8 @@ const (
 	// token really is.
 	tokenTypeCodeAccess   = 'o' // OAuth access token
 	tokenTypeCodeRefresh  = 'r' // OAuth refresh token
-	tokenTypeCodePersonal = 'p' // personal access token, not issued yet
-	tokenTypeCodeService  = 's' // client_credentials token, reserved, not issued yet
+	tokenTypeCodePersonal = 'p' // personal access token
+	tokenTypeCodeService  = 's' // client_credentials access token
 
 	// tokenMaskVisibleRandom is how much of the random segment MaskToken
 	// reveals. The hard cap is 8 characters: from the 9th on, the residual
@@ -119,6 +119,11 @@ var registeredTokenTypeCodes = map[byte]bool{
 // GenerateAccessToken mints an OAuth access token.
 func GenerateAccessToken() (string, error) {
 	return generateToken(tokenTypeCodeAccess)
+}
+
+// GenerateServiceToken mints an application-only OAuth access token.
+func GenerateServiceToken() (string, error) {
+	return generateToken(tokenTypeCodeService)
 }
 
 // GenerateRefreshToken mints an OAuth refresh token.

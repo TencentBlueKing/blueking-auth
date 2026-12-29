@@ -75,6 +75,7 @@ func renderMetadata(c *gin.Context, cfg *config.Config, realm string) {
 		GrantTypesSupported: []string{
 			oauth.GrantTypeAuthorizationCode,
 			oauth.GrantTypeRefreshToken,
+			oauth.GrantTypeClientCredentials,
 			// NOTE: device_code grant type is not exposed in well-known metadata for now
 			// oauth.GrantTypeDeviceCode,
 		},
